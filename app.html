@@ -213,6 +213,22 @@
   .graf text { fill: var(--suave); font: 10px 'Montserrat', sans-serif; }
   .graf-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .76rem; font-weight: 600; margin: 8px 2px 0; }
   .graf-val { min-height: 1.4em; font-size: .8rem; color: var(--texto); margin: 6px 2px 0; }
+  /* Guia para colocar o ícone no celular */
+  .guia { display: none; position: fixed; inset: 0; z-index: 30; background: var(--fundo); overflow-y: auto; padding: calc(20px + env(safe-area-inset-top)) 20px 24px; text-align: center; }
+  .guia.mostrar { display: flex; flex-direction: column; }
+  .guia > div { width: 100%; max-width: 400px; margin: auto; }
+  .guia .icone-app { width: 104px; height: 104px; border-radius: 24px; display: block; margin: 0 auto 6px; border: 1px solid var(--borda); }
+  .guia .nome-app { font-size: .95rem; font-weight: 600; margin-bottom: 20px; }
+  .guia h2 { font-size: 1.45rem; line-height: 1.25; margin: 0 0 12px; color: var(--texto); text-wrap: balance; }
+  .guia p { font-size: 1.05rem; line-height: 1.5; margin: 0 0 18px; color: #B8CCE6; }
+  .guia .passo { font-size: .85rem; font-weight: 700; color: #00CCFF; margin-bottom: 12px; }
+  .guia .desenho { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 96px; margin: 0 0 18px; padding: 14px; border-radius: 14px; background: #F2F4F8; color: #111; font-size: 1.05rem; font-weight: 600; }
+  .guia .desenho svg { width: 52px; height: 52px; flex: none; }
+  .guia .grande { width: 100%; min-height: 62px; border: 0; border-radius: 14px; background: #007A33; color: #fff; font: 800 1.15rem 'Montserrat', sans-serif; cursor: pointer; }
+  .guia .segundo { width: 100%; min-height: 52px; margin-top: 10px; border: 2px solid var(--borda); border-radius: 14px; background: none; color: var(--texto); font: 700 .95rem 'Montserrat', sans-serif; cursor: pointer; }
+  .guia .link { min-height: 48px; margin-top: 10px; padding: 0 14px; border: 0; background: none; color: var(--suave); font: 600 .92rem 'Montserrat', sans-serif; text-decoration: underline; cursor: pointer; }
+  .guia .barra { height: 14px; border-radius: 7px; background: var(--painel); border: 1px solid var(--borda); overflow: hidden; margin: 0 0 16px; }
+  .guia .barra i { display: block; height: 100%; width: 0; background: var(--ok); }
   /* Senha de acesso */
   .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
   .entrar.mostrar { display: block; }
@@ -378,6 +394,8 @@
     <span id="rede"></span>
   </footer>
 </div>
+
+<div class="guia" id="guia" role="dialog" aria-label="Colocar o ícone no celular"><div id="guia-corpo"></div></div>
 
 <div class="entrar" id="entrar">
   <form id="entrar-form">
@@ -907,8 +925,133 @@
     mostrarAviso('Movendo o flap para ' + p + '%', true);
   };
 
+  // ── Guia: coloca o ícone no celular na primeira vez ──────────────
+  // Android: o Chrome só libera o botão de instalar depois de um toque e uns 30 s na página.
+  // iPhone: a Apple não deixa a página instalar; o guia mostra onde tocar.
+  const APP = 'Cura N' + NUM, UA = navigator.userAgent;
+  const guarda = {
+    le(k) { try { return localStorage.getItem(k + '_n' + NUM); } catch (e) { return null; } },
+    poe(k, v) { try { v === null ? localStorage.removeItem(k + '_n' + NUM) : localStorage.setItem(k + '_n' + NUM, v); } catch (e) {} }
+  };
+  const ehIphone = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+  const ehAndroid = /Android/.test(UA);
+  const dentroDeOutroApp = /; wv\)|FBAN|FBAV|Instagram|WhatsApp/.test(UA);
+  const noIcone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const parGuia = new URLSearchParams(location.search);
+  let convite = null, guiaTela = '', guiaTimer = null;
+
+  const D = {   // desenhos dos botões que a pessoa vai procurar
+    compart: '<svg viewBox="0 0 24 24" fill="none" stroke="#0A7AFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10H6v10h12V10h-2"/><path d="M12 15V3M8.5 6.5L12 3l3.5 3.5"/></svg>',
+    mais: '<svg viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>',
+    pontosV: '<svg viewBox="0 0 24 24" fill="#111"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
+    pontosH: '<svg viewBox="0 0 24 24" fill="#111"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'
+  };
+  const icone = '<img class="icone-app" src="icone-n' + NUM + '.png" alt=""><div class="nome-app">' + APP + '</div>';
+
+  function guia(nome, html, acoes) {
+    guiaTela = nome; clearInterval(guiaTimer);
+    $('guia-corpo').innerHTML = html;
+    $('guia').classList.add('mostrar'); $('guia').scrollTop = 0;
+    for (const id in acoes) $(id).onclick = acoes[id];
+  }
+  function guiaFecha() { clearInterval(guiaTimer); guiaTela = ''; $('guia').classList.remove('mostrar'); conectar(); }
+  function guiaDepois() { guarda.poe('guia_depois', Date.now()); guiaFecha(); }
+
+  function guiaInicio() {
+    guia('inicio', icone + '<h2>Vamos colocar o ' + APP + ' no seu celular?</h2><p>Assim ele abre por um ícone, como os outros aplicativos. Leva 1 minuto e só precisa fazer uma vez.</p>' +
+      '<button class="grande" id="g-ir">COMEÇAR</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-ir': () => ehIphone ? guiaPassos(IPHONE, 0) : dentroDeOutroApp ? guiaChrome() : convite ? guiaInstalar() : guiaPrepara(), 'g-nao': guiaDepois });
+  }
+  function guiaPrepara() {
+    guia('prepara', icone + '<h2>Preparando a instalação…</h2><div class="barra"><i id="g-barra"></i></div><p>Espere nesta tela. Pode levar uns 30 segundos.</p>' +
+      '<button class="link" id="g-menu">Não quero esperar</button>', { 'g-menu': () => guiaPassos(ANDROID, 0) });
+    const t0 = Date.now();
+    guiaTimer = setInterval(() => {
+      const f = (Date.now() - t0) / 40000;
+      $('g-barra').style.width = Math.min(100, f * 100) + '%';
+      if (f >= 1) guiaPassos(ANDROID, 0);
+    }, 500);
+  }
+  function guiaInstalar() {
+    guia('instalar', icone + '<h2>Tudo pronto. Toque em INSTALAR</h2><p>O celular vai perguntar se você quer instalar. Confirme em <b>Instalar</b>.</p>' +
+      '<button class="grande" id="g-inst">INSTALAR</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-nao': guiaDepois, 'g-inst': async () => {
+        const c = convite; convite = null;
+        if (!c) { guiaPrepara(); return; }
+        c.prompt();
+        const res = await c.userChoice;
+        if (res.outcome === 'accepted') { if (guiaTela !== 'pronto') guiaInstalando(); }
+        else guia('recusou', icone + '<h2>O ícone não foi instalado</h2><p>Para tentar outra vez, toque no botão e depois confirme em <b>Instalar</b>.</p><button class="grande" id="g-de">TENTAR DE NOVO</button><button class="link" id="g-nao">Agora não</button>',
+          { 'g-de': () => convite ? guiaInstalar() : guiaPassos(ANDROID, 0), 'g-nao': guiaDepois });
+      } });
+  }
+  function guiaInstalando() {
+    guia('instalando', icone + '<h2>Instalando…</h2><div class="barra"><i id="g-barra"></i></div><p>Espere alguns segundos.</p>', {});
+    const t0 = Date.now();
+    guiaTimer = setInterval(() => { const f = (Date.now() - t0) / 20000; $('g-barra').style.width = Math.min(100, f * 100) + '%'; if (f >= 1) guiaPronto(); }, 500);
+  }
+  function guiaPronto() {
+    guarda.poe('instalado', '1');
+    guia('pronto', '<h2>Pronto!</h2><p>Agora saia desta página e procure este ícone no seu celular:</p>' + icone +
+      '<p>Toque nele para abrir. Na primeira vez ele pede a <b>senha</b>. Depois não pede mais.</p><p style="font-size:.9rem">Não achou na tela inicial? Procure na lista de aplicativos do celular.</p>' +
+      '<button class="link" id="g-aqui">Continuar aqui mesmo</button>', { 'g-aqui': guiaFecha });
+  }
+  function guiaJaTem() {
+    guia('jatem', '<h2>O ' + APP + ' já está no seu celular</h2><p>Saia desta página e abra por este ícone:</p>' + icone +
+      '<button class="grande" id="g-aqui">ABRIR AQUI MESMO</button><button class="link" id="g-novo">Não encontrei o ícone. Instalar de novo</button>',
+      { 'g-aqui': guiaFecha, 'g-novo': () => { guarda.poe('instalado', null); guiaInicio(); } });
+  }
+  function guiaChrome() {
+    guia('chrome', icone + '<h2>Falta abrir no Chrome</h2><p>Por aqui não dá para colocar o ícone. Toque no botão para abrir no Chrome e continuar.</p>' +
+      '<button class="grande" id="g-chrome">ABRIR NO CHROME</button><button class="link" id="g-nao">Agora não</button>', { 'g-chrome': abreChrome, 'g-nao': guiaDepois });
+  }
+  function abreChrome() {
+    location.href = 'intent://' + location.host + location.pathname + '?n=' + NUM + '&chrome=1#Intent;scheme=https;package=com.android.chrome;end';
+  }
+  const IPHONE = [
+    ['Toque no botão Compartilhar', D.compart, 'É este desenho. Ele fica na barra do navegador, embaixo ou em cima da tela.<br><br>Não apareceu? Toque antes nos três pontinhos <b>•••</b> e depois em <b>Compartilhar</b>.'],
+    ['Toque em Adicionar à Tela de Início', D.mais + '<span>Adicionar à Tela de Início</span>', 'Está na lista que abriu. Arraste a lista para cima até achar. Se tiver <b>Ver mais</b>, toque nele.'],
+    ['Toque em Adicionar', '<span style="color:#0A7AFF;font-size:1.3rem">Adicionar</span>', 'Fica no alto da tela, à direita. Se aparecer <b>Abrir como app web</b>, deixe ligado.']
+  ];
+  const ANDROID = [
+    ['Toque nos três pontinhos', D.pontosV, 'Ficam no canto de cima da tela, à direita, ao lado do endereço.'],
+    ['Toque em Adicionar à tela inicial', '<span>Adicionar à tela inicial</span>', 'Em alguns celulares está escrito <b>Instalar app</b>. Se não achar, arraste a lista para cima.'],
+    ['Confirme em Instalar', '<span style="color:#1A56C4;font-size:1.3rem">Instalar</span>', 'Se aparecer <b>Adicionar</b>, toque nele. Espere alguns segundos até o ícone aparecer.']
+  ];
+  function guiaPassos(L, i) {
+    const p = L[i], ult = i === L.length - 1;
+    guia('passo', '<div class="passo">Passo ' + (i + 1) + ' de ' + L.length + '</div><h2>' + p[0] + '</h2><div class="desenho">' + p[1] + '</div><p>' + p[2] + '</p>' +
+      '<button class="grande" id="g-prox">' + (ult ? 'JÁ FIZ' : 'PRÓXIMO PASSO') + '</button>' +
+      (i ? '<button class="segundo" id="g-ant">VOLTAR</button>' : '') +
+      (L === ANDROID && i === 0 && !parGuia.has('chrome') ? '<button class="segundo" id="g-chrome">Não achei. Abrir no Chrome</button>' : '') +
+      '<button class="link" id="g-nao">Agora não</button>',
+      { 'g-prox': () => ult ? guiaPronto() : guiaPassos(L, i + 1), 'g-nao': guiaDepois });
+    if ($('g-ant')) $('g-ant').onclick = () => guiaPassos(L, i - 1);
+    if ($('g-chrome')) $('g-chrome').onclick = abreChrome;
+  }
+
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault(); convite = e;
+    if (guarda.le('instalado')) guarda.poe('instalado', null);       // o ícone foi apagado
+    if (guiaTela === 'prepara') guiaInstalar();
+    else if (guiaTela === 'jatem') guiaInicio();
+    else if (guiaTela === 'passo' && !$('g-ja')) {                    // liberou o botão enquanto lia os passos
+      const b = document.createElement('button'); b.className = 'grande'; b.id = 'g-ja'; b.textContent = 'INSTALAR AGORA'; b.style.marginBottom = '18px';
+      b.onclick = guiaInstalar; $('guia-corpo').prepend(b);
+    }
+  });
+  window.addEventListener('appinstalled', () => { guarda.poe('instalado', '1'); if (guiaTela) guiaPronto(); });
+
+  function guiaPrecisa() {
+    if (!NUM || noIcone || !(ehIphone || ehAndroid)) return false;
+    if (parGuia.has('instalar') || parGuia.has('chrome')) return true;
+    return Date.now() - Number(guarda.le('guia_depois') || 0) > 7 * 86400000;
+  }
+
   habilitar();
-  if (NUM) conectar();
+  if (noIcone) guarda.poe('instalado', '1');
+  if (guiaPrecisa()) { guarda.le('instalado') ? guiaJaTem() : guiaInicio(); }
+  else if (NUM) conectar();
 </script>
 </body>
 </html>
