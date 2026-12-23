@@ -48,6 +48,8 @@
     display: flex; align-items: center; justify-content: space-between;
     padding: 14px 2px 10px;
   }
+  header h1 span { display: block; font-size: .82em; font-weight: 600; line-height: 1.2; color: var(--texto); }
+  header h1 span:empty { display: none; }
   header h1 { margin: 0; font-size: 1.05rem; font-weight: 700; color: #00CCFF; }
   .conexao { display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--suave); }
   .ponto { width: 10px; height: 10px; border-radius: 50%; background: #555; }
@@ -295,7 +297,7 @@
 <body>
 <div class="app">
   <header>
-    <h1>Controlador de Cura <span id="num"></span></h1>
+    <h1>Controlador de Cura<span id="num"></span></h1>
     <div class="conexao"><span id="txt-conexao">Conectando…</span><span class="ponto" id="ponto"></span></div>
   </header>
 
@@ -399,7 +401,7 @@
 
 <div class="entrar" id="entrar">
   <form id="entrar-form">
-    <h2>Controlador <span id="entrar-num"></span></h2>
+    <h2>Controlador de Cura</h2>
     <p>Digite a senha de acesso. Só precisa uma vez neste celular.</p>
     <input type="password" id="senha" aria-label="Senha de acesso" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label><input type="checkbox" id="ver-senha"> Mostrar senha</label>
@@ -425,23 +427,24 @@
 
   // Número do controlador pelo link: sem nada = N1, ?n=2 = N2, ?n=3 = N3...
   const nParam = new URLSearchParams(location.search).get('n');
-  const NUM = nParam === null ? 1 : (/^[1-9]\d{0,2}$/.test(nParam) ? Number(nParam) : 0);
+  const NUM = nParam === null ? 1 : (/^[1-9]\d{0,3}$/.test(nParam) ? Number(nParam) : 0);
   const PREFIXO = NUM === 1 ? 'controlador' : 'controlador' + NUM;
   const USUARIO = 'cel' + NUM;
   const CHAVE = 'senha_' + USUARIO;
 
   const $ = id => document.getElementById(id);
-  $('num').textContent = NUM ? 'N' + NUM : '(link inválido)';
-  document.title = 'Controlador de Cura' + (NUM ? ' N' + NUM : '');
+  const MODELO = 'EDC-26';
+  $('num').textContent = NUM ? '' : 'link inválido';
+  document.title = 'Controlador de Cura ' + MODELO;
 
   // Ícone e nome ao salvar na tela inicial do celular (um para cada controlador)
   if (NUM) {
     const por = (rel, href) => { const l = document.createElement('link'); l.rel = rel; l.href = href; document.head.appendChild(l); };
-    por('icon', 'icone-n' + NUM + '.png');
-    por('apple-touch-icon', 'icone-n' + NUM + '.png');
+    por('icon', 'icone-cura.png');
+    por('apple-touch-icon', 'icone-cura.png');
     por('manifest', 'cura-n' + NUM + '.json');
     const m = document.createElement('meta');
-    m.name = 'apple-mobile-web-app-title'; m.content = 'Cura N' + NUM;
+    m.name = 'apple-mobile-web-app-title'; m.content = 'Cura ' + MODELO;
     document.head.appendChild(m);
   }
   let st = null;              // último status recebido
@@ -505,7 +508,6 @@
 
   function pedirSenha(erro) {
     $('entrar-erro').textContent = erro;
-    $('entrar-num').textContent = 'N' + NUM;
     $('senha').value = '';
     $('entrar').classList.add('mostrar');
   }
@@ -605,7 +607,7 @@
     const ok = cliente.connected && controladorOnline();
     $('ponto').className = 'ponto ' + (ok ? 'on' : 'off');
     $('txt-conexao').textContent = !cliente.connected ? 'Sem conexão'
-                                 : ok ? 'Controlador online' : 'Controlador offline';
+                                 : ok ? 'Online' : 'Offline';
     // Sem conexão o desenho para: é a última leitura, não o momento
     $('turbina').classList.toggle('girando', ok && !!st && $('turbina').classList.contains('ligada'));
     $('faixa-offline').classList.toggle('mostrar', cliente.connected && st !== null && !ok);
@@ -642,6 +644,7 @@
     if ($('faixa-falha').textContent !== fs.join(' ')) $('faixa-falha').textContent = fs.join(' ');
     $('faixa-falha').classList.toggle('mostrar', fs.length > 0);
 
+    $('num').textContent = st.estufa || '';
     // Cura não baixada que está para sair da lista
     $('btn-hist').classList.toggle('aviso-h', st.hist_aviso > 0);
 
@@ -733,6 +736,7 @@
       h += '<button class="hist-item" data-n="' + c.n + '"><span>N° ' + c.n + ' · ' + esc(c.nome) + '</span><em class="' + e[0] + '">' + e[1] + '</em><small>' +
            dataBR(c.ini) + (c.est === 1 ? '' : ' até ' + dataBR(c.fim)) + '</small><em>' + (c.salva ? 'BAIXADA' : '') + '</em></button>';
     }
+    if (st && st.serie) h += '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa ' + esc(st.fw) + '</p>';
     corpo(h);
     for (const b of $('hist-corpo').querySelectorAll('.hist-item')) b.onclick = () => { history.pushState({ hist: 2 }, ''); histAbre(+b.dataset.n); };
   }
@@ -847,7 +851,7 @@
     const serial = t => t < HORA_OK ? null : t / 86400 + 25569 - new Date(t * 1000).getTimezoneOffset() / 1440;
     const L = [lin(['Data e hora', 'Temperatura (°F)', 'Programada (°F)', 'Umidade (%)', 'Etapa', 'Flap (%)', 'Turbina', 'Alarme', 'Modo temperatura', 'Modo umidade'], 1, 1)];
     l.forEach((v, i) => L.push(lin([serial(v.t), v.T, v.sp, v.U, ETAPAS[v.etapa], v.flap, v.turb ? 'Ligada' : 'Desligada', v.al ? 'Tocando' : '', v.at ? 'AUTO' : 'MANUAL', v.au ? 'AUTO' : 'MANUAL'], i + 2, [2, 3, 0, 3, 0, 0, 0, 0, 0, 0])));
-    const R = [['Controlador', 'N' + NUM], ['Cura', 'N° ' + c.n], ['Nome', c.nome], ...histResumo(c), ['Leituras', l.length], ['', ''], ['Acontecimentos', '']];
+    const R = [...(st && st.estufa ? [['Estufa', st.estufa]] : []), ...(st && st.serie ? [['Número de série', st.serie], ['Programa', st.fw]] : []), ['Cura', 'N° ' + c.n], ['Nome', c.nome], ...histResumo(c), ['Leituras', l.length], ['', ''], ['Acontecimentos', '']];
     const ev = t => t <= 3 ? 'Etapa: ' + ETAPAS[t] : t === 10 ? 'Voltou da falta de energia' : t === 11 ? 'Atingiu a temperatura programada' : t === 12 ? 'Controlador reiniciou' : 'Outro';
     for (const e of c.ev) R.push([dataBR(e[0]), ev(e[1])]);
     const S = R.map((x, i) => lin(x, i + 1, [x[0] === 'Acontecimentos' ? 1 : 0, 0]));
@@ -862,8 +866,9 @@
       ['xl/worksheets/sheet2.xml', folha(S, [22, 34], false)]
     ]);
   }
+  const limpo = t => t.normalize('NFD').replace(/[^\w ]/g, '').trim().replace(/ +/g, '_');
   async function histBaixa(c, l) {
-    const nome = 'Cura_N' + NUM + '_' + String(c.n).padStart(3, '0') + '_' + (c.nome.normalize('NFD').replace(/[^\w ]/g, '').trim().replace(/ +/g, '_') || 'cura') + '.xlsx';
+    const nome = 'Cura_' + (st && st.estufa ? limpo(st.estufa) + '_' : '') + String(c.n).padStart(3, '0') + '_' + (limpo(c.nome) || 'cura') + '.xlsx';
     const b = planilha(c, l);
     // iPhone: pelo app instalado o jeito que funciona é a janela de compartilhar (Salvar em Arquivos)
     const iphone = /iP(hone|ad|od)/.test(navigator.userAgent);
@@ -928,7 +933,7 @@
   // ── Guia: coloca o ícone no celular na primeira vez ──────────────
   // Android: o Chrome só libera o botão de instalar depois de um toque e uns 30 s na página.
   // iPhone: a Apple não deixa a página instalar; o guia mostra onde tocar.
-  const APP = 'Cura N' + NUM, UA = navigator.userAgent;
+  const APP = 'Cura ' + MODELO, UA = navigator.userAgent;
   const guarda = {
     le(k) { try { return localStorage.getItem(k + '_n' + NUM); } catch (e) { return null; } },
     poe(k, v) { try { v === null ? localStorage.removeItem(k + '_n' + NUM) : localStorage.setItem(k + '_n' + NUM, v); } catch (e) {} }
@@ -946,7 +951,7 @@
     pontosV: '<svg viewBox="0 0 24 24" fill="#111"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
     pontosH: '<svg viewBox="0 0 24 24" fill="#111"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'
   };
-  const icone = '<img class="icone-app" src="icone-n' + NUM + '.png" alt=""><div class="nome-app">' + APP + '</div>';
+  const icone = '<img class="icone-app" src="icone-cura.png" alt=""><div class="nome-app">' + APP + '</div>';
 
   function guia(nome, html, acoes) {
     guiaTela = nome; clearInterval(guiaTimer);
@@ -958,7 +963,7 @@
   function guiaDepois() { guarda.poe('guia_depois', Date.now()); guiaFecha(); }
 
   function guiaInicio() {
-    guia('inicio', icone + '<h2>Vamos colocar o ' + APP + ' no seu celular?</h2><p>Assim ele abre por um ícone, como os outros aplicativos. Leva 1 minuto e só precisa fazer uma vez.</p>' +
+    guia('inicio', icone + '<h2>Vamos colocar o Controlador de Cura no seu celular?</h2><p>Assim ele abre por um ícone, como os outros aplicativos. Leva 1 minuto e só precisa fazer uma vez.</p>' +
       '<button class="grande" id="g-ir">COMEÇAR</button><button class="link" id="g-nao">Agora não</button>',
       { 'g-ir': () => ehIphone ? guiaPassos(IPHONE, 0) : dentroDeOutroApp ? guiaChrome() : convite ? guiaInstalar() : guiaPrepara(), 'g-nao': guiaDepois });
   }
@@ -997,7 +1002,7 @@
       '<button class="link" id="g-aqui">Continuar aqui mesmo</button>', { 'g-aqui': guiaFecha });
   }
   function guiaJaTem() {
-    guia('jatem', '<h2>O ' + APP + ' já está no seu celular</h2><p>Saia desta página e abra por este ícone:</p>' + icone +
+    guia('jatem', '<h2>O Controlador de Cura já está no seu celular</h2><p>Saia desta página e abra por este ícone:</p>' + icone +
       '<button class="grande" id="g-aqui">ABRIR AQUI MESMO</button><button class="link" id="g-novo">Não encontrei o ícone. Instalar de novo</button>',
       { 'g-aqui': guiaFecha, 'g-novo': () => { guarda.poe('instalado', null); guiaInicio(); } });
   }

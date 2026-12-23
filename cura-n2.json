@@ -1,6 +1,6 @@
 {
-  "name": "Controlador de Cura N2",
-  "short_name": "Cura N2",
+  "name": "Controlador de Cura EDC-26",
+  "short_name": "Cura EDC-26",
   "id": "cura-n2",
   "start_url": "app.html?n=2",
   "scope": "./",
@@ -11,13 +11,13 @@
   "theme_color": "#050D1F",
   "icons": [
     {
-      "src": "icone-n2.png",
+      "src": "icone-cura.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "icone-n2.png",
+      "src": "icone-cura.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
