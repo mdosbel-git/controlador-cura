@@ -133,6 +133,9 @@
   .modo.auto-u { background: var(--auto-u); }
   .modo.alarme-on  { background: var(--alarme); }
   .modo.alarme-off { background: #333; }
+  .modo.tocando { animation: toca 1s steps(1) infinite; }
+  @keyframes toca { 50% { background: #FF5500; } }
+  .linha-titulo h2.motivo { color: var(--alerta); font-weight: 700; }
 
   /* Flap */
   .flap-status {
@@ -178,7 +181,7 @@
   .compacto .offline-faixa { margin: 0; padding: 6px 10px; font-size: .78rem; }
   button:focus-visible, select:focus-visible { outline: 3px solid #00CCFF; outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
-    .flap-status.alerta, .leitura.t.girando .pas { animation: none; }
+    .flap-status.alerta, .leitura.t.girando .pas, .modo.tocando { animation: none; }
     .barra div, .aviso { transition: none; }
   }
   /* Senha de acesso */
@@ -331,7 +334,7 @@
   </section>
 
   <section class="painel linha-titulo sec-alarme" style="margin-bottom:10px">
-    <h2>Alarme de temperatura</h2>
+    <h2 id="alarme-tit">Alarme de temperatura</h2>
     <button class="modo alarme-on" id="alarme">ALARME ON</button>
   </section>
 
@@ -598,7 +601,10 @@
 
     const al = $('alarme');
     al.textContent = st.sirene ? 'ALARME TOCANDO' : (st.alarme ? 'ALARME ON' : 'ALARME OFF');
-    al.className = 'modo ' + (st.alarme ? 'alarme-on' : 'alarme-off');
+    al.className = 'modo ' + (st.alarme ? 'alarme-on' : 'alarme-off') + (st.sirene ? ' tocando' : '');
+    const mot = st.sirene ? st.motivo || 0 : 0;
+    $('alarme-tit').textContent = mot & 2 ? 'Temperatura alta' : mot & 4 ? 'Sensor sem leitura' : mot & 1 ? 'Fim da etapa' : 'Alarme de temperatura';
+    $('alarme-tit').classList.toggle('motivo', mot > 0);
 
     const ft = $('flap-txt');
     ft.textContent = st.flap_txt;
