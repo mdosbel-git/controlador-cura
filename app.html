@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050D1F">
+<title>Controlador de Cura – EletroDEM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --fundo:     #050D1F;
+    --painel:    #0D1F3A;
+    --borda:     #1A3A6A;
+    --texto:     #E6EEFF;
+    --suave:     #7799BB;
+    --temp:      #FF6A2A;
+    --umid:      #2EB8FF;
+    --setpoint:  #FFDD00;
+    --ok:        #00EE66;
+    --alerta:    #FFAA00;
+    --botao:     #1A5A9A;
+    --botao-off: #222A36;
+    --manual:    #AA4400;
+    --auto-t:    #007700;
+    --auto-u:    #005577;
+    --alarme:    #BB0000;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--fundo);
+    color: var(--texto);
+    font-family: 'Montserrat', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    padding: env(safe-area-inset-top, 0px) 12px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  }
+  .app { max-width: 560px; margin: 0 auto; }
+
+  /* Cabeçalho */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 2px 10px;
+  }
+  header h1 { margin: 0; font-size: 1.05rem; font-weight: 700; color: #00CCFF; }
+  .conexao { display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--suave); }
+  .ponto { width: 10px; height: 10px; border-radius: 50%; background: #555; }
+  .ponto.on  { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .ponto.off { background: #CC2222; }
+
+  .painel {
+    background: var(--painel);
+    border: 2px solid var(--borda);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 10px;
+  }
+
+  /* Cadeado: fica preso no topo ao rolar a página */
+  .cadeado {
+    position: sticky; top: calc(env(safe-area-inset-top, 0px) + 6px); z-index: 5;
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    width: 100%; min-height: 56px; margin-bottom: 10px; padding: 8px 14px;
+    border: 2px solid var(--alerta); border-radius: 14px;
+    background: #33240A; color: #FFD58A;
+    font: 700 .95rem 'Montserrat', sans-serif; cursor: pointer;
+  }
+  .cadeado[hidden] { display: none; }
+  .cadeado svg { width: 26px; height: 26px; flex: none; }
+  .cadeado .arco { transition: transform .2s; }
+  .cadeado.livre { background: #06331A; border-color: var(--ok); color: #9CFFC6; }
+  .cadeado.livre .arco { transform: translateY(-3px) rotate(-18deg); transform-origin: 7px 11px; }
+  .cadeado:disabled { background: #1A2233; border-color: var(--borda); color: var(--suave); cursor: not-allowed; }
+  #cadeado-seg { font-variant-numeric: tabular-nums; }
+
+  /* Etapa */
+  .etapa { display: flex; align-items: center; gap: 10px; padding: 10px; }
+  .etapa .nome { flex: 1; text-align: center; }
+  .etapa .nome strong { display: block; font-size: 1.2rem; font-weight: 800; color: #00CCFF; letter-spacing: .02em; }
+  .etapa .nome span { font-size: .85rem; color: var(--suave); }
+  .seta {
+    width: 52px; height: 52px; border: 0; border-radius: 12px;
+    background: var(--botao); color: #fff; font-size: 1.4rem; cursor: pointer;
+  }
+
+  /* Leituras */
+  .leituras { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .leitura { margin: 0; border-left: 5px solid var(--temp); }
+  .leitura.u { border-left-color: var(--umid); }
+  .leitura h2 { margin: 0 0 4px; font-size: .8rem; font-weight: 600; color: var(--temp); }
+  .leitura.u h2 { color: var(--umid); }
+  .leitura .valor { font-size: 2.6rem; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .leitura .valor small { font-size: 1.1rem; font-weight: 700; margin-left: 2px; }
+
+  /* Setpoint */
+  .linha-titulo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .linha-titulo h2 { margin: 0; font-size: .85rem; font-weight: 600; color: var(--suave); }
+  .ajuste { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ajuste .sp { font-size: 3rem; font-weight: 800; color: var(--setpoint); font-variant-numeric: tabular-nums; }
+  .mais-menos {
+    width: 64px; height: 56px; border: 0; border-radius: 12px;
+    background: var(--botao); color: #fff; font-size: 1.8rem; font-weight: 700; cursor: pointer;
+  }
+
+  /* Botões de modo */
+  .modo {
+    border: 0; border-radius: 10px; padding: 10px 14px;
+    font: 700 .8rem 'Montserrat', sans-serif; color: #fff; cursor: pointer;
+    background: var(--manual); min-width: 120px;
+  }
+  .com-cadeado .modo:disabled { opacity: .7; cursor: not-allowed; }
+  .modo.auto-t { background: var(--auto-t); }
+  .modo.auto-u { background: var(--auto-u); }
+  .modo.alarme-on  { background: var(--alarme); }
+  .modo.alarme-off { background: #333; }
+
+  /* Flap */
+  .flap-status {
+    font-size: 1.35rem; font-weight: 800; color: var(--ok);
+    min-height: 1.8em; display: flex; align-items: center;
+  }
+  .flap-status.alerta { color: var(--alerta); animation: pisca .8s steps(2, start) infinite; font-size: 1.05rem; }
+  @keyframes pisca { to { opacity: .25; } }
+  .barra { height: 12px; background: #0A1628; border: 1px solid var(--borda); border-radius: 6px; overflow: hidden; margin: 8px 0 14px; }
+  .barra div { height: 100%; width: 0%; background: linear-gradient(90deg, var(--auto-u), var(--umid)); transition: width .4s; }
+  .botoes-flap { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+  .acao {
+    border: 0; border-radius: 10px; height: 54px;
+    font: 700 1rem 'Montserrat', sans-serif; color: #fff; background: var(--botao); cursor: pointer;
+  }
+  .acao:disabled, .seta:disabled, .mais-menos:disabled { background: var(--botao-off); color: #556070; cursor: not-allowed; }
+  .parcial { border-top: 1px solid var(--borda); padding-top: 12px; }
+  .parcial p { margin: 0 0 8px; font-size: .8rem; color: var(--suave); }
+  .parcial .controles { display: flex; gap: 10px; }
+  .parcial select {
+    flex: 1; height: 50px; border-radius: 10px; border: 2px solid var(--borda);
+    background: #0A1628; color: var(--texto); font: 700 1.1rem 'Montserrat', sans-serif; padding: 0 12px;
+  }
+  .parcial .acao { flex: 1; }
+
+  /* Rodapé e avisos */
+  footer { display: flex; justify-content: space-between; font-size: .75rem; color: var(--suave); padding: 6px 2px; }
+  .aviso {
+    position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+    transform: translateX(-50%) translateY(150%);
+    background: #1A2A44; border: 2px solid var(--alerta); color: var(--texto);
+    padding: 12px 18px; border-radius: 12px; font-size: .9rem; max-width: 92vw; text-align: center;
+    transition: transform .25s;
+  }
+  .aviso.ok { border-color: var(--ok); }
+  .aviso.mostrar { transform: translateX(-50%) translateY(0); }
+  .offline-faixa {
+    display: none; background: #3A0A0A; border: 2px solid #CC2222; color: #FFB3B3;
+    border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; font-size: .85rem;
+  }
+  .offline-faixa.mostrar { display: block; }
+  button:focus-visible, select:focus-visible { outline: 3px solid #00CCFF; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    .flap-status.alerta { animation: none; }
+    .barra div, .aviso { transition: none; }
+  }
+  /* Tela compacta: tudo visível sem rolar (N2 em diante) */
+  .compacto { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
+  .compacto .app { min-height: calc(100vh - 6px); min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 6px); display: flex; flex-direction: column; gap: 6px; }
+  .compacto header { padding: 6px 2px 0; }
+  .compacto header h1 { font-size: .95rem; }
+  .compacto .conexao { font-size: .72rem; }
+  .compacto .painel { margin: 0 !important; padding: 7px 10px; border-radius: 12px; border-width: 1px; }
+  .compacto .cadeado { margin: 0; min-height: 42px; padding: 4px 12px; font-size: .88rem; border-radius: 12px; }
+  .compacto .cadeado svg { width: 21px; height: 21px; }
+  .compacto .etapa { padding: 5px 6px; }
+  .compacto .etapa .nome strong { font-size: 1.02rem; }
+  .compacto .etapa .nome { min-width: 0; }
+  .compacto .etapa .nome span { display: block; font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compacto .seta { width: 46px; height: 42px; font-size: 1.1rem; border-radius: 10px; }
+  .compacto .leituras { margin: 0; gap: 6px; flex: 1 1 auto; max-height: 150px; }
+  .compacto .leitura { display: flex; flex-direction: column; justify-content: center; border-left-width: 4px; }
+  .compacto .leitura h2 { margin: 0; font-size: .74rem; }
+  .compacto .leitura .valor { font-size: clamp(1.9rem, 5.4vh, 2.8rem); }
+  .compacto .leitura .valor small { font-size: .95rem; }
+  .compacto .linha-titulo { margin-bottom: 5px; }
+  .compacto .sec-alarme { margin: 0 !important; }
+  .compacto .linha-titulo h2 { font-size: .78rem; }
+  .compacto .modo { padding: 0 10px; height: 36px; min-width: 112px; font-size: .74rem; }
+  .compacto .ajuste .sp { font-size: clamp(1.8rem, 5vh, 2.5rem); line-height: 1; }
+  .compacto .mais-menos { width: 76px; height: clamp(42px, 6.4vh, 54px); font-size: 1.5rem; border-radius: 10px; }
+  .compacto .flap-status, .compacto .flap-status.alerta { font-size: .95rem; min-height: 1.3em; line-height: 1.2; }
+  .compacto .barra { height: 8px; margin: 4px 0 7px; }
+  .compacto .acoes-flap { display: flex; gap: 6px; }
+  .compacto .botoes-flap { flex: 1; margin: 0; gap: 6px; }
+  .compacto .parcial { flex: 1; border: 0; padding: 0; }
+  .compacto .parcial p { display: none; }
+  .compacto .parcial .controles { gap: 6px; }
+  .compacto .parcial select, .compacto .acao { height: clamp(42px, 6.4vh, 54px); min-width: 0; font-size: .8rem; padding: 0 4px; }
+  .compacto .parcial select { font-size: .88rem; border-width: 1px; }
+  .compacto footer { font-size: .64rem; padding: 0 2px; gap: 8px; }
+  .compacto footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compacto footer #rede { flex: none; max-width: 48%; }
+  .compacto .aviso:not(.mostrar) { visibility: hidden; }
+  @media (max-width: 360px) {
+    .leitura .valor { font-size: 2.1rem; }
+    .ajuste .sp { font-size: 2.4rem; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Controlador de Cura <span id="num"></span></h1>
+    <div class="conexao"><span id="txt-conexao">Conectando…</span><span class="ponto" id="ponto"></span></div>
+  </header>
+
+  <div class="offline-faixa" id="faixa-offline">
+    O controlador está sem conexão com a internet. Os dados abaixo são da última leitura recebida.
+  </div>
+
+  <button class="cadeado" id="cadeado" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+      <path class="arco" d="M7 11V8a5 5 0 0 1 10 0v3"/>
+      <rect x="4.5" y="11" width="15" height="10" rx="2.5" fill="currentColor" stroke="none"/>
+    </svg>
+    <span id="cadeado-txt">Travado. Toque para liberar</span>
+  </button>
+
+  <section class="painel etapa">
+    <button class="seta" id="etapa-ant" aria-label="Etapa anterior">◀</button>
+    <div class="nome"><strong id="etapa-nome">—</strong><span id="etapa-faixa"></span></div>
+    <button class="seta" id="etapa-prox" aria-label="Próxima etapa">▶</button>
+  </section>
+
+  <section class="leituras">
+    <div class="painel leitura">
+      <h2>Temperatura</h2>
+      <div class="valor"><span id="temp">--</span><small>°F</small></div>
+    </div>
+    <div class="painel leitura u">
+      <h2>Umidade</h2>
+      <div class="valor"><span id="umid">--</span><small>%</small></div>
+    </div>
+  </section>
+
+  <section class="painel sec-sp">
+    <div class="linha-titulo">
+      <h2 id="sp-titulo">Temperatura desejada</h2>
+      <button class="modo" id="modo-temp">MANUAL TEMP</button>
+    </div>
+    <div class="ajuste">
+      <button class="mais-menos" id="sp-menos" aria-label="Diminuir temperatura desejada">−</button>
+      <div class="sp"><span id="sp">--</span>°F</div>
+      <button class="mais-menos" id="sp-mais" aria-label="Aumentar temperatura desejada">+</button>
+    </div>
+  </section>
+
+  <section class="painel sec-flap">
+    <div class="linha-titulo">
+      <h2>Controle de umidade / flap</h2>
+      <button class="modo" id="modo-umid">MANUAL UMID</button>
+    </div>
+    <div class="flap-status" id="flap-txt">---</div>
+    <div class="barra" aria-hidden="true"><div id="flap-barra"></div></div>
+    <div class="acoes-flap">
+    <div class="botoes-flap">
+      <button class="acao" id="flap-abre">ABRE</button>
+      <button class="acao" id="flap-fecha">FECHA</button>
+    </div>
+    <div class="parcial">
+      <p>Abertura parcial (0% = fechado, 100% = totalmente aberto)</p>
+      <div class="controles">
+        <select id="flap-pos" aria-label="Abertura desejada do flap"></select>
+        <button class="acao" id="flap-mover">MOVER</button>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <section class="painel linha-titulo sec-alarme" style="margin-bottom:10px">
+    <h2>Alarme de temperatura</h2>
+    <button class="modo alarme-on" id="alarme">ALARME ON</button>
+  </section>
+
+  <footer>
+    <span id="data-hora">--</span>
+    <span id="rede"></span>
+  </footer>
+</div>
+
+<div class="aviso" id="aviso" role="status" aria-live="polite"></div>
+
+<script>
+  // ── Conexão com o HiveMQ (MQTT sobre WebSocket seguro) ──
+  const BROKER = 'wss://bf4c591ad3564264965695e79dba8146.s1.eu.hivemq.cloud:8884/mqtt';
+  const USUARIO = 'eletrodem';
+  const SENHA = 'Asdfghjklçpoiu8705@2026';
+
+  // Número do controlador pelo link: sem nada = N1, ?n=2 = N2, ?n=3 = N3...
+  const nParam = new URLSearchParams(location.search).get('n');
+  const NUM = nParam === null ? 1 : (/^[1-9]\d{0,2}$/.test(nParam) ? Number(nParam) : 0);
+  const PREFIXO = NUM === 1 ? 'controlador' : 'controlador' + NUM;
+
+  const $ = id => document.getElementById(id);
+  $('num').textContent = NUM ? 'N' + NUM : '(link inválido)';
+  document.title = 'Controlador de Cura' + (NUM ? ' N' + NUM : '');
+  let st = null;              // último status recebido
+  let online = null;          // estado publicado pelo controlador
+  let ultimoStatus = 0;       // horário do último status (ms)
+  let timerAviso = null;
+
+  // Opções de abertura parcial
+  for (let p = 0; p <= 100; p += 10) {
+    const o = document.createElement('option');
+    o.value = p; o.textContent = p + '%';
+    if (p === 50) o.selected = true;
+    $('flap-pos').appendChild(o);
+  }
+
+  const cliente = mqtt.connect(BROKER, {
+    username: USUARIO,
+    password: SENHA,
+    clientId: 'web_' + Math.random().toString(16).slice(2, 10),
+    reconnectPeriod: 3000,
+    connectTimeout: 10000,
+    clean: true
+  });
+
+  cliente.on('connect', () => {
+    cliente.subscribe([PREFIXO + '/status', PREFIXO + '/online', PREFIXO + '/resposta'], { qos: 1 });
+    atualizarConexao();
+  });
+  cliente.on('reconnect', atualizarConexao);
+  cliente.on('close', atualizarConexao);
+  cliente.on('error', e => console.error('MQTT:', e));
+
+  cliente.on('message', (topico, msg, pacote) => {
+    const txt = msg.toString();
+    if (topico === PREFIXO + '/status') {
+      // Só status ao vivo conta como "online"; o retido é a última leitura guardada no servidor
+      try {
+        st = JSON.parse(txt);
+        if (!pacote.retain) { ultimoStatus = Date.now(); online = true; }
+        render();
+      } catch (e) { console.error(e); }
+    } else if (topico === PREFIXO + '/online') {
+      online = (txt === '1');
+      atualizarConexao();
+    } else if (topico === PREFIXO + '/resposta') {
+      if (txt !== 'OK') mostrarAviso(txt, false);
+    }
+  });
+
+  // ── Cadeado: os botões só funcionam por 1 minuto depois de liberar.
+  // Trava sozinho no fim do tempo, ao sair da página ou ao apagar a tela.
+  // O N1 continua sem cadeado até ser atualizado (depois é só trocar para true).
+  const TEM_CADEADO = NUM !== 1;
+  const TEMPO_LIVRE = 60000;
+  let livreAte = 0;
+  const liberado = () => !TEM_CADEADO || Date.now() < livreAte;
+  $('cadeado').hidden = !TEM_CADEADO;
+  document.body.classList.toggle('com-cadeado', TEM_CADEADO);
+  document.body.classList.toggle('compacto', TEM_CADEADO);
+
+  // Sem cura, ou esperando a resposta na tela do controlador: nada pode ser comandado daqui
+  const semCura = () => !!st && (st.cura === 0 || st.cura_espera === true);
+
+  function atualizarCadeado() {
+    if (!TEM_CADEADO) return;
+    const c = $('cadeado'), livre = liberado();
+    c.disabled = !(cliente.connected && controladorOnline() && st) || semCura();
+    c.classList.toggle('livre', livre);
+    c.setAttribute('aria-pressed', livre);
+    $('cadeado-txt').innerHTML = livre
+      ? 'Liberado: <span id="cadeado-seg">' + Math.ceil((livreAte - Date.now()) / 1000) + ' s</span>. Toque para travar'
+      : !semCura() ? 'Travado. Toque para liberar'
+      : st.cura_espera ? 'Responda na tela do controlador'
+      : 'Inicie a cura no controlador';
+  }
+  function travar() { livreAte = 0; habilitar(); }
+
+  $('cadeado').onclick = () => {
+    livreAte = liberado() ? 0 : Date.now() + TEMPO_LIVRE;
+    habilitar();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) travar(); });
+  window.addEventListener('pagehide', travar);
+  let eraLivre = false;
+  setInterval(() => {
+    const livre = liberado();
+    if (livre) atualizarCadeado();
+    else if (eraLivre) habilitar();
+    eraLivre = livre;
+  }, 250);
+
+  function enviar(cmd, valor) {
+    if (!liberado() && !(cmd === 'alarme' && semCura() && st.sirene)) { habilitar(); mostrarAviso('Botões travados. Toque no cadeado para liberar.', false); return; }
+    if (!cliente.connected) { mostrarAviso('Sem conexão com o servidor. Aguarde a reconexão.', false); return; }
+    if (!NUM) { mostrarAviso('Link inválido: abra pelo QR code do controlador.', false); return; }
+    if (online === false) { mostrarAviso('O controlador está offline. O comando não será executado.', false); return; }
+    cliente.publish(PREFIXO + '/cmd/' + cmd, String(valor), { qos: 1 });
+  }
+
+  function controladorOnline() {
+    // Online se publicou "1" e o último status chegou há menos de 20 s
+    return online !== false && ultimoStatus > 0 && (Date.now() - ultimoStatus) < 20000;
+  }
+
+  function atualizarConexao() {
+    const ok = cliente.connected && controladorOnline();
+    $('ponto').className = 'ponto ' + (ok ? 'on' : 'off');
+    $('txt-conexao').textContent = !cliente.connected ? 'Sem conexão'
+                                 : ok ? 'Controlador online' : 'Controlador offline';
+    $('faixa-offline').classList.toggle('mostrar', cliente.connected && st !== null && !ok);
+    habilitar();
+  }
+  setInterval(atualizarConexao, 3000);
+
+  function mostrarAviso(texto, ok) {
+    const a = $('aviso');
+    a.textContent = texto;
+    a.className = 'aviso mostrar' + (ok ? ' ok' : '');
+    clearTimeout(timerAviso);
+    timerAviso = setTimeout(() => a.classList.remove('mostrar'), 3500);
+  }
+
+  function render() {
+    if (!st) return;
+    $('etapa-nome').textContent = st.etapa_nome;
+    // Cura em andamento (só programas novos enviam)
+    $('etapa-faixa').textContent = st.cura === undefined ? st.etapa_faixa
+      : st.cura ? 'Cura N° ' + st.cura + ': ' + st.cura_nome
+      : 'Sem cura. Turbina desligada';
+    if (semCura()) livreAte = 0;
+    if (st.cura !== undefined) $('sp-titulo').textContent = 'Temp. desejada (' + st.etapa_faixa + ')';
+    $('temp').textContent = st.temp === null ? '--' : st.temp.toFixed(1);
+    $('umid').textContent = st.umid === null ? '--' : st.umid.toFixed(1);
+    $('sp').textContent = st.sp;
+
+    const mt = $('modo-temp');
+    mt.textContent = st.auto_temp ? 'AUTO TEMP' : 'MANUAL TEMP';
+    mt.className = 'modo' + (st.auto_temp ? ' auto-t' : '');
+
+    const mu = $('modo-umid');
+    mu.textContent = st.auto_umid ? 'AUTO UMID' : 'MANUAL UMID';
+    mu.className = 'modo' + (st.auto_umid ? ' auto-u' : '');
+
+    const al = $('alarme');
+    al.textContent = st.sirene ? 'ALARME TOCANDO' : (st.alarme ? 'ALARME ON' : 'ALARME OFF');
+    al.className = 'modo ' + (st.alarme ? 'alarme-on' : 'alarme-off');
+
+    const ft = $('flap-txt');
+    ft.textContent = st.flap_txt;
+    ft.className = 'flap-status' + (st.flap_alerta ? ' alerta' : '');
+    $('flap-barra').style.width = (st.flap_valida ? st.flap_pos : 0) + '%';
+
+    $('data-hora').textContent = st.hora + (st.data ? '  ' + st.data : '');
+    $('rede').textContent = st.wifi ? 'Wi-Fi: ' + st.wifi : '';
+    atualizarConexao();
+  }
+
+  // Mesmas regras da tela do controlador
+  function habilitar() {
+    atualizarCadeado();
+    const ok = cliente.connected && controladorOnline() && st && liberado() && !semCura();
+    const manualU = ok && !st.auto_umid;
+    const manualT = ok && !st.auto_temp;
+    $('etapa-ant').disabled  = !ok || st.etapa <= 0;
+    $('etapa-prox').disabled = !ok || st.etapa >= st.num_etapas - 1;
+    $('sp-menos').disabled = !manualT || st.sp <= st.sp_min;
+    $('sp-mais').disabled  = !manualT || st.sp >= st.sp_max;
+    const falha = ok && st.flap_falha !== 0;
+    $('flap-abre').disabled  = !manualU || st.fc_aberto  || (!falha && st.flap_valida && st.flap_pos >= 100);
+    $('flap-fecha').disabled = !manualU || st.fc_fechado || (!falha && st.flap_valida && st.flap_pos <= 0);
+    $('flap-mover').disabled = !manualU;
+    $('flap-pos').disabled   = !manualU;
+    ['modo-temp', 'modo-umid', 'alarme'].forEach(id => $(id).disabled = !ok);
+    // Sem cura e com a sirene tocando: o botão do alarme continua valendo, para silenciar
+    if (semCura() && st.sirene && cliente.connected && controladorOnline()) $('alarme').disabled = false;
+  }
+
+  // Botões
+  $('etapa-ant').onclick  = () => enviar('etapa', 'ant');
+  $('etapa-prox').onclick = () => enviar('etapa', 'prox');
+  $('sp-menos').onclick   = () => enviar('setpoint', '-');
+  $('sp-mais').onclick    = () => enviar('setpoint', '+');
+  $('modo-temp').onclick  = () => enviar('modo_temp', 'toggle');
+  $('modo-umid').onclick  = () => enviar('modo_umid', 'toggle');
+  $('alarme').onclick     = () => enviar('alarme', 'toggle');
+  $('flap-abre').onclick  = () => enviar('flap', 'abre');
+  $('flap-fecha').onclick = () => enviar('flap', 'fecha');
+  $('flap-mover').onclick = () => {
+    const p = $('flap-pos').value;
+    enviar('flap', p);
+    mostrarAviso('Movendo o flap para ' + p + '%', true);
+  };
+
+  habilitar();
+</script>
+</body>
+</html>
