@@ -110,6 +110,8 @@
   /* Setpoint */
   .linha-titulo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .linha-titulo h2 { margin: 0; font-size: .85rem; font-weight: 600; color: var(--suave); }
+  #rampa { display: block; color: #66DD88; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #rampa:empty { display: none; }
   .ajuste { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .ajuste .sp { font-size: 3rem; font-weight: 800; color: var(--setpoint); font-variant-numeric: tabular-nums; }
   .mais-menos {
@@ -282,7 +284,7 @@
 
   <section class="painel sec-sp">
     <div class="linha-titulo">
-      <h2 id="sp-titulo">Temperatura desejada</h2>
+      <h2><span id="sp-titulo">Temperatura desejada</span><span id="rampa"></span></h2>
       <button class="modo" id="modo-temp">MANUAL TEMP</button>
     </div>
     <div class="ajuste">
@@ -344,6 +346,7 @@
   let st = null;              // último status recebido
   let online = null;          // estado publicado pelo controlador
   let ultimoStatus = 0;       // horário do último status (ms)
+  let rampaBase = 0;          // quando chegou o último tempo da rampa
   let timerAviso = null;
 
   // Opções de abertura parcial
@@ -494,6 +497,8 @@
       $('turbina-txt').textContent = lig ? 'LIGADA' : 'DESLIGADA';
     }
 
+    rampaBase = Date.now(); mostrarRampa();
+
     const mt = $('modo-temp');
     mt.textContent = st.auto_temp ? 'AUTO TEMP' : 'MANUAL TEMP';
     mt.className = 'modo' + (st.auto_temp ? ' auto-t' : '');
@@ -515,6 +520,21 @@
     $('rede').textContent = st.wifi ? 'Wi-Fi: ' + st.wifi : '';
     atualizarConexao();
   }
+
+  // Contagem da rampa: o controlador manda quanto falta e aqui só desce entre um envio e outro
+  function mostrarRampa() {
+    let t = '';
+    if (st && typeof st.rampa === 'number') {
+      if (st.rampa >= 0) {
+        const viva = controladorOnline() ? Math.floor((Date.now() - rampaBase) / 1000) : 0;
+        const f = Math.max(0, st.rampa - viva);
+        t = '+' + st.rampa_inc + '°F em ' + Math.floor(f / 60) + ':' + String(f % 60).padStart(2, '0');
+      } else if (st.rampa === -2) t = 'Rampa no limite da etapa';
+      else if (st.rampa === -3) t = 'Rampa pausada (sensor)';
+    }
+    if ($('rampa').textContent !== t) $('rampa').textContent = t;
+  }
+  setInterval(mostrarRampa, 500);
 
   // Mesmas regras da tela do controlador
   function habilitar() {
