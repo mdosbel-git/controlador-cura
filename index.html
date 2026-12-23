@@ -153,7 +153,7 @@
 <body>
 <div class="app">
   <header>
-    <h1>Controlador de Cura</h1>
+    <h1>Controlador de Cura <span id="num"></span></h1>
     <div class="conexao"><span id="txt-conexao">Conectando…</span><span class="ponto" id="ponto"></span></div>
   </header>
 
@@ -229,7 +229,14 @@
   const USUARIO = 'eletrodem';
   const SENHA = 'Asdfghjklçpoiu8705@2026';
 
+  // Número do controlador pelo link: sem nada = N1, ?n=2 = N2, ?n=3 = N3...
+  const nParam = new URLSearchParams(location.search).get('n');
+  const NUM = nParam === null ? 1 : (/^[1-9]\d{0,2}$/.test(nParam) ? Number(nParam) : 0);
+  const PREFIXO = NUM === 1 ? 'controlador' : 'controlador' + NUM;
+
   const $ = id => document.getElementById(id);
+  $('num').textContent = NUM ? 'N' + NUM : '(link inválido)';
+  document.title = 'Controlador de Cura' + (NUM ? ' N' + NUM : '');
   let st = null;              // último status recebido
   let online = null;          // estado publicado pelo controlador
   let ultimoStatus = 0;       // horário do último status (ms)
@@ -253,29 +260,35 @@
   });
 
   cliente.on('connect', () => {
-    cliente.subscribe(['controlador/status', 'controlador/online', 'controlador/resposta'], { qos: 1 });
+    cliente.subscribe([PREFIXO + '/status', PREFIXO + '/online', PREFIXO + '/resposta'], { qos: 1 });
     atualizarConexao();
   });
   cliente.on('reconnect', atualizarConexao);
   cliente.on('close', atualizarConexao);
   cliente.on('error', e => console.error('MQTT:', e));
 
-  cliente.on('message', (topico, msg) => {
+  cliente.on('message', (topico, msg, pacote) => {
     const txt = msg.toString();
-    if (topico === 'controlador/status') {
-      try { st = JSON.parse(txt); ultimoStatus = Date.now(); render(); } catch (e) { console.error(e); }
-    } else if (topico === 'controlador/online') {
+    if (topico === PREFIXO + '/status') {
+      // Só status ao vivo conta como "online"; o retido é a última leitura guardada no servidor
+      try {
+        st = JSON.parse(txt);
+        if (!pacote.retain) { ultimoStatus = Date.now(); online = true; }
+        render();
+      } catch (e) { console.error(e); }
+    } else if (topico === PREFIXO + '/online') {
       online = (txt === '1');
       atualizarConexao();
-    } else if (topico === 'controlador/resposta') {
+    } else if (topico === PREFIXO + '/resposta') {
       if (txt !== 'OK') mostrarAviso(txt, false);
     }
   });
 
   function enviar(cmd, valor) {
     if (!cliente.connected) { mostrarAviso('Sem conexão com o servidor. Aguarde a reconexão.', false); return; }
+    if (!NUM) { mostrarAviso('Link inválido: abra pelo QR code do controlador.', false); return; }
     if (online === false) { mostrarAviso('O controlador está offline. O comando não será executado.', false); return; }
-    cliente.publish('controlador/cmd/' + cmd, String(valor), { qos: 1 });
+    cliente.publish(PREFIXO + '/cmd/' + cmd, String(valor), { qos: 1 });
   }
 
   function controladorOnline() {
