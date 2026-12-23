@@ -178,6 +178,17 @@
     .flap-status.alerta, .leitura.t.girando .pas { animation: none; }
     .barra div, .aviso { transition: none; }
   }
+  /* Senha de acesso */
+  .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
+  .entrar.mostrar { display: block; }
+  .entrar form { max-width: 360px; margin: 0 auto; background: var(--painel); border: 2px solid var(--borda); border-radius: 16px; padding: 20px; }
+  .entrar h2 { margin: 0 0 6px; font-size: 1.15rem; color: #00CCFF; }
+  .entrar p { margin: 0 0 14px; font-size: .88rem; color: var(--suave); line-height: 1.4; }
+  .entrar input[type=password], .entrar input[type=text] { width: 100%; height: 50px; border-radius: 10px; border: 2px solid var(--borda); background: #0A1628; color: var(--texto); font: 600 1.05rem 'Montserrat', sans-serif; padding: 0 12px; }
+  .entrar label { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: .85rem; color: var(--suave); }
+  .entrar label input { width: 20px; height: 20px; }
+  .entrar .erro { min-height: 1.5em; margin: 6px 0; font-size: .85rem; font-weight: 600; color: var(--alerta); }
+  .entrar .acao { width: 100%; }
   /* Tela compacta: tudo visível sem rolar (N2 em diante) */
   .compacto { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); }
   .compacto .app { min-height: calc(100vh - 6px); min-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 6px); display: flex; flex-direction: column; gap: 6px; }
@@ -327,18 +338,30 @@
   </footer>
 </div>
 
+<div class="entrar" id="entrar">
+  <form id="entrar-form">
+    <h2>Controlador <span id="entrar-num"></span></h2>
+    <p>Digite a senha de acesso. Só precisa uma vez neste celular.</p>
+    <input type="password" id="senha" aria-label="Senha de acesso" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label><input type="checkbox" id="ver-senha"> Mostrar senha</label>
+    <div class="erro" id="entrar-erro" role="alert"></div>
+    <button type="submit" class="acao">ENTRAR</button>
+  </form>
+</div>
+
 <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
 
 <script>
-  // ── Conexão com o HiveMQ (MQTT sobre WebSocket seguro) ──
-  const BROKER = 'wss://bf4c591ad3564264965695e79dba8146.s1.eu.hivemq.cloud:8884/mqtt';
-  const USUARIO = 'eletrodem';
-  const SENHA = 'Asdfghjklçpoiu8705@2026';
+  // ── Servidor EMQX (MQTT sobre WebSocket seguro) ──
+  // A senha não fica nesta página: é digitada uma vez em cada celular e guardada só nele.
+  const BROKER = 'wss://g2aaaaf2.aka.us-east-1.emqxsl.com:8084/mqtt';
 
   // Número do controlador pelo link: sem nada = N1, ?n=2 = N2, ?n=3 = N3...
   const nParam = new URLSearchParams(location.search).get('n');
   const NUM = nParam === null ? 1 : (/^[1-9]\d{0,2}$/.test(nParam) ? Number(nParam) : 0);
   const PREFIXO = NUM === 1 ? 'controlador' : 'controlador' + NUM;
+  const USUARIO = 'cel' + NUM;
+  const CHAVE = 'senha_' + USUARIO;
 
   const $ = id => document.getElementById(id);
   $('num').textContent = NUM ? 'N' + NUM : '(link inválido)';
@@ -357,24 +380,77 @@
     $('flap-pos').appendChild(o);
   }
 
-  const cliente = mqtt.connect(BROKER, {
-    username: USUARIO,
-    password: SENHA,
-    clientId: 'web_' + Math.random().toString(16).slice(2, 10),
-    reconnectPeriod: 3000,
-    connectTimeout: 10000,
-    clean: true
-  });
+  // Senha guardada neste celular (se o navegador não deixar guardar, pede de novo)
+  let senhaMem = '';
+  const lerSenha = () => { try { return localStorage.getItem(CHAVE) || senhaMem; } catch (e) { return senhaMem; } };
+  const guardarSenha = v => { senhaMem = v; try { v ? localStorage.setItem(CHAVE, v) : localStorage.removeItem(CHAVE); } catch (e) {} };
 
-  cliente.on('connect', () => {
-    cliente.subscribe([PREFIXO + '/status', PREFIXO + '/online', PREFIXO + '/resposta'], { qos: 1 });
+  const PARADO = { connected: false, publish() {}, end() {} };
+  let cliente = PARADO;
+
+  function conectar() {
+    if (cliente !== PARADO || !NUM) return;
+    const senha = lerSenha();
+    if (!senha) { pedirSenha(''); return; }
+    const c = cliente = mqtt.connect(BROKER, {
+      username: USUARIO,
+      password: senha,
+      clientId: 'web_' + Math.random().toString(16).slice(2, 10),
+      reconnectPeriod: 4000,
+      connectTimeout: 10000,
+      clean: true
+    });
+    c.on('connect', () => {
+      c.subscribe([PREFIXO + '/status', PREFIXO + '/online', PREFIXO + '/resposta'], { qos: 1 });
+      $('entrar').classList.remove('mostrar');
+      atualizarConexao();
+    });
+    c.on('reconnect', atualizarConexao);
+    c.on('close', atualizarConexao);
+    c.on('error', e => {
+      console.error('MQTT:', e);
+      // 4 = usuário ou senha errados, 5 = não autorizado
+      if (c === cliente && [4, 5, 134, 135].includes(e && e.code)) {
+        desconectar(); guardarSenha('');
+        pedirSenha('Senha recusada. Confira e digite de novo.');
+      }
+    });
+    c.on('message', receber);
+  }
+  function desconectar() {
+    const c = cliente;
+    cliente = PARADO;
+    c.end(true);
     atualizarConexao();
-  });
-  cliente.on('reconnect', atualizarConexao);
-  cliente.on('close', atualizarConexao);
-  cliente.on('error', e => console.error('MQTT:', e));
+  }
 
-  cliente.on('message', (topico, msg, pacote) => {
+  function pedirSenha(erro) {
+    $('entrar-erro').textContent = erro;
+    $('entrar-num').textContent = 'N' + NUM;
+    $('senha').value = '';
+    $('entrar').classList.add('mostrar');
+  }
+  $('entrar-form').onsubmit = ev => {
+    ev.preventDefault();
+    const v = $('senha').value.trim();
+    if (!v) return;
+    guardarSenha(v);
+    $('entrar-erro').textContent = 'Conectando…';
+    if (cliente !== PARADO) desconectar();
+    conectar();
+  };
+  $('ver-senha').onchange = () => { $('senha').type = $('ver-senha').checked ? 'text' : 'password'; };
+
+  // Página em segundo plano por 30 s: desconecta, para não gastar a cota do servidor.
+  // Ao voltar, conecta de novo sozinha.
+  let timerFundo = null;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(timerFundo);
+    if (document.hidden) timerFundo = setTimeout(() => { if (document.hidden && cliente !== PARADO) desconectar(); }, 30000);
+    else conectar();
+  });
+
+  function receber(topico, msg, pacote) {
     const txt = msg.toString();
     if (topico === PREFIXO + '/status') {
       // Só status ao vivo conta como "online"; o retido é a última leitura guardada no servidor
@@ -389,12 +465,11 @@
     } else if (topico === PREFIXO + '/resposta') {
       if (txt !== 'OK') mostrarAviso(txt, false);
     }
-  });
+  }
 
   // ── Cadeado: os botões só funcionam por 1 minuto depois de liberar.
   // Trava sozinho no fim do tempo, ao sair da página ou ao apagar a tela.
-  // O N1 continua sem cadeado até ser atualizado (depois é só trocar para true).
-  const TEM_CADEADO = NUM !== 1;
+  const TEM_CADEADO = true;
   const TEMPO_LIVRE = 60000;
   let livreAte = 0;
   const liberado = () => !TEM_CADEADO || Date.now() < livreAte;
@@ -442,8 +517,8 @@
   }
 
   function controladorOnline() {
-    // Online se publicou "1" e o último status chegou há menos de 20 s
-    return online !== false && ultimoStatus > 0 && (Date.now() - ultimoStatus) < 20000;
+    // Online se publicou "1" e o último status chegou há menos de 45 s (o controlador envia pelo menos a cada 15 s)
+    return online !== false && ultimoStatus > 0 && (Date.now() - ultimoStatus) < 45000;
   }
 
   function atualizarConexao() {
@@ -573,6 +648,7 @@
   };
 
   habilitar();
+  if (NUM) conectar();
 </script>
 </body>
 </html>
