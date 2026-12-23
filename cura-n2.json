@@ -1,0 +1,26 @@
+{
+  "name": "Controlador de Cura N2",
+  "short_name": "Cura N2",
+  "id": "cura-n2",
+  "start_url": "app.html?n=2",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "lang": "pt-BR",
+  "background_color": "#050D1F",
+  "theme_color": "#050D1F",
+  "icons": [
+    {
+      "src": "icone-n2.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icone-n2.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
