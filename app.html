@@ -169,6 +169,8 @@
     border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; font-size: .85rem;
   }
   .offline-faixa.mostrar { display: block; }
+  .offline-faixa.falha { background: #A00000; border-color: #FF5A5A; color: #fff; font-weight: 700; text-align: center; }
+  .compacto .offline-faixa { margin: 0; padding: 6px 10px; font-size: .78rem; }
   button:focus-visible, select:focus-visible { outline: 3px solid #00CCFF; outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
     .flap-status.alerta, .leitura.t.girando .pas { animation: none; }
@@ -236,6 +238,8 @@
   <div class="offline-faixa" id="faixa-offline">
     O controlador está sem conexão com a internet. Os dados abaixo são da última leitura recebida.
   </div>
+
+  <div class="offline-faixa falha" id="faixa-falha" role="alert"></div>
 
   <button class="cadeado" id="cadeado" aria-pressed="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
@@ -471,6 +475,14 @@
     $('temp').textContent = st.temp === null ? '--' : st.temp.toFixed(1);
     $('umid').textContent = st.umid === null ? '--' : st.umid.toFixed(1);
     $('sp').textContent = st.sp;
+
+    // Falhas: sensor de temperatura, sensor de umidade, placa de relés
+    const f = typeof st.falhas === 'string' ? st.falhas : '000', fs = [];
+    if (f[0] === '1') fs.push('Sensor de temperatura sem leitura.' + (st.cura ? ' Turbina desligada por segurança.' : ''));
+    if (f[1] === '1') fs.push('Sensor de umidade sem leitura.');
+    if (f[2] === '1') fs.push('Placa de relés sem resposta.');
+    if ($('faixa-falha').textContent !== fs.join(' ')) $('faixa-falha').textContent = fs.join(' ');
+    $('faixa-falha').classList.toggle('mostrar', fs.length > 0);
 
     // Turbina: 4º relé da placa (R4)
     const temT = typeof st.reles === 'string' && st.reles.length === 4;
