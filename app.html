@@ -164,6 +164,12 @@
   .parcial .acao { flex: 1; }
 
   /* Rodapé e avisos */
+  footer button { border: 0; background: none; padding: 10px 6px 0; margin: -10px 0 0; line-height: 1; font-family: 'Montserrat', sans-serif; font-size: inherit; font-weight: 700; color: #00E676; cursor: pointer; white-space: nowrap; }
+  footer button.falta { color: #FFB300; text-decoration: underline; }
+  .guia ol { text-align: left; margin: 0 0 18px; padding-left: 26px; font-size: 1.02rem; line-height: 1.45; color: #B8CCE6; }
+  .guia ol li { margin-bottom: 9px; }
+  .guia ol b, .guia p b { color: var(--texto); }
+  .guia .codigo { font: 700 1.05rem monospace; color: #111; word-break: break-all; }
   footer { display: flex; justify-content: space-between; font-size: .75rem; color: var(--suave); padding: 6px 2px; }
   .aviso {
     position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
@@ -240,6 +246,14 @@
   .pergunta button { width: 100%; min-height: 50px; margin-top: 8px; border-radius: 12px; border: 0; font: 700 .95rem 'Montserrat', sans-serif; color: #fff; cursor: pointer; }
   .pergunta .sim { background: #A32626; }
   .pergunta .nao { background: #24406B; }
+  /* Alarme no celular */
+  .sirene { display: none; position: fixed; left: 0; right: 0; top: 0; z-index: 35; padding: calc(12px + env(safe-area-inset-top)) 14px 14px; background: #B3141B; color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.6); text-align: center; animation: sirene-pisca 1s steps(2, jump-none) infinite; }
+  .sirene.mostrar { display: block; }
+  @keyframes sirene-pisca { from { background: #B3141B; } to { background: #7A0C12; } }
+  @media (prefers-reduced-motion: reduce) { .sirene { animation: none; } }
+  .sirene strong { display: block; font-size: 1.25rem; font-weight: 800; line-height: 1.25; }
+  .sirene span { display: block; font-size: .92rem; margin: 3px 0 10px; font-weight: 600; }
+  .sirene button { width: 100%; max-width: 400px; min-height: 54px; border: 0; border-radius: 12px; background: #fff; color: #7A0C12; font: 800 1rem 'Montserrat', sans-serif; cursor: pointer; }
   /* Senha de acesso */
   .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
   .entrar.mostrar { display: block; }
@@ -402,8 +416,15 @@
 
   <footer>
     <span id="data-hora">--</span>
+    <button id="btn-avisos" hidden></button>
     <span id="rede"></span>
   </footer>
+</div>
+
+<div class="sirene" id="sirene" role="alert">
+  <strong id="sirene-tit"></strong>
+  <span id="sirene-txt"></span>
+  <button id="sirene-calar">SILENCIAR NESTE CELULAR</button>
 </div>
 
 <div class="pergunta" id="pergunta" role="alertdialog" aria-labelledby="perg-tit"><div>
@@ -543,7 +564,12 @@
   let timerFundo = null;
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timerFundo);
-    if (document.hidden) timerFundo = setTimeout(() => { if (document.hidden && cliente !== PARADO) desconectar(); }, 30000);
+    const larga = () => {
+      if (!document.hidden || cliente === PARADO) return;
+      if (sireneTocando()) timerFundo = setTimeout(larga, 30000);     // alarme tocando: não larga a conexão
+      else desconectar();
+    };
+    if (document.hidden) timerFundo = setTimeout(larga, 30000);
     else conectar();
   });
 
@@ -556,6 +582,8 @@
         st = JSON.parse(txt);
         if (!pacote.retain) { ultimoStatus = Date.now(); online = true; }
         render();
+        sireneConfere(!pacote.retain);
+        avisosConfere();
       } catch (e) { console.error(e); }
     } else if (topico === PREFIXO + '/online') {
       online = (txt === '1');
@@ -638,6 +666,56 @@
     clearTimeout(timerAviso);
     timerAviso = setTimeout(() => a.classList.remove('mostrar'), 3500);
   }
+
+  // ── Alarme no celular: sirene, vibração e faixa vermelha enquanto a da estufa toca ──
+  // O navegador só libera o som depois de um toque na tela.
+  let som = null, sireneLoop = null, calado = 0;       // calado = motivos já silenciados neste celular
+  const somLigado = () => !!som && som.state === 'running';
+  const sireneTocando = () => sireneLoop !== null;
+  function somLibera() {
+    try {
+      if (!som) { som = new (window.AudioContext || window.webkitAudioContext)(); som.onstatechange = somAviso; }
+      if (som.state !== 'running') som.resume().then(somAviso, () => {});
+    } catch (e) { som = null; }
+    somAviso();
+  }
+  function somAviso() {
+    if (sireneTocando()) sireneTexto();
+  }
+  function sireneToque() {                               // 1 s: dois tons
+    if (somLigado()) {
+      const t = som.currentTime + .02, o = som.createOscillator(), g = som.createGain();
+      o.type = 'square'; o.frequency.setValueAtTime(880, t); o.frequency.setValueAtTime(1245, t + .42);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.5, t + .02); g.gain.setValueAtTime(.5, t + .82); g.gain.linearRampToValueAtTime(0, t + .86);
+      o.connect(g); g.connect(som.destination); o.start(t); o.stop(t + .9);
+    } else if (som) som.resume().catch(() => {});
+    if (navigator.vibrate && !document.hidden) navigator.vibrate([450, 120, 330]);
+  }
+  function sireneTexto() {
+    let m = st.motivo || 0; if (st.temp === null) m &= ~2;
+    const n = v => v === null || v === undefined ? '--' : v.toFixed(1).replace('.', ',');
+    $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
+    const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
+    $('sirene-txt').textContent = (st.estufa ? st.estufa + '. ' : '') + d + (somLigado() ? '' : ' Toque na tela para ouvir.');
+  }
+  function sirenePara() {
+    if (sireneLoop !== null) { clearInterval(sireneLoop); sireneLoop = null; if (navigator.vibrate) navigator.vibrate(0); }
+    $('sirene').classList.remove('mostrar');
+  }
+  function sireneConfere(aoVivo) {
+    const m = st.sirene ? (st.motivo || 8) : 0;
+    calado &= m;                                         // o que normalizou volta a tocar se acontecer de novo
+    if (!m || !(m & ~calado)) { sirenePara(); return; }
+    if (!sireneTocando()) {
+      if (!aoVivo) return;                               // leitura guardada no servidor: pode ser antiga
+      $('sirene').classList.add('mostrar');
+      sireneLoop = setInterval(sireneToque, 1000);
+      sireneToque();
+    }
+    sireneTexto();
+  }
+  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); mostrarAviso('Silenciado só neste celular. A sirene da estufa continua.', true); };
+  for (const e of ['pointerup', 'touchend', 'keydown']) document.addEventListener(e, somLibera, { capture: true, passive: true });
 
   function render() {
     if (!st) return;
@@ -1094,6 +1172,90 @@
     if (!NUM || noIcone || !(ehIphone || ehAndroid)) return false;
     if (parGuia.has('instalar') || parGuia.has('chrome')) return true;
     return Date.now() - Number(guarda.le('guia_depois') || 0) > 7 * 86400000;
+  }
+
+  // ── Avisos no celular pelo ntfy: passo a passo, só com programa V2.2 em diante ──
+  // guarda 'avisos' = endereço em que este celular foi ligado e testado
+  const LOJA = ehIphone ? 'https://apps.apple.com/br/app/ntfy/id1625396347' : 'https://play.google.com/store/apps/details?id=io.heckel.ntfy';
+  let avisosVisto = false, avTeste = null;
+  const avisosLigados = () => !!st && !!st.av_top && guarda.le('avisos') === st.av_top;
+  function avisosConfere() {
+    const b = $('btn-avisos'), pode = !!st && !!st.av_top && (ehIphone || ehAndroid);
+    b.hidden = !pode;
+    if (!pode) return;
+    const lig = avisosLigados();
+    b.textContent = lig ? 'Avisos ligados' : 'LIGAR AVISOS'; b.className = lig ? '' : 'falta';
+    if (avTeste) avisosResultado();
+    // Abre sozinho uma vez; "Agora não" espera 3 dias. Nunca por cima de outra tela nem do alarme
+    if (lig || avisosVisto || guiaTela || st.sirene || !controladorOnline() || $('hist').classList.contains('mostrar') || $('pergunta').classList.contains('mostrar')) return;
+    avisosVisto = true;
+    if (Date.now() - Number(guarda.le('avisos_depois') || 0) > 3 * 86400000) avisosInicio();
+  }
+  $('btn-avisos').onclick = () => avisosLigados() ? avisosTeste() : avisosInicio();
+  function avisosDepois() { guarda.poe('avisos_depois', Date.now()); avisosFecha(); }
+  function avisosFecha() { avTeste = null; clearInterval(guiaTimer); guiaTela = ''; $('guia').classList.remove('mostrar'); }
+  // Abre o ntfy já na estufa certa. Sem o ntfy instalado, vai para a loja
+  function avisosAbre() {
+    const nome = encodeURIComponent(st.estufa || 'Controlador de Cura');
+    location.href = 'intent://ntfy.sh/' + st.av_top + '?display=' + nome + '#Intent;scheme=ntfy;package=io.heckel.ntfy;S.browser_fallback_url=' + encodeURIComponent(LOJA) + ';end';
+  }
+  const passoAv = (n, t) => '<div class="passo">Avisos: passo ' + n + ' de ' + t + '</div>';
+  function avisosInicio() {
+    guia('av-inicio', '<h2>Falta ligar os avisos de alarme</h2><p>Com eles, este celular <b>toca sozinho</b> quando a sirene da estufa tocar, mesmo com a tela apagada e o aplicativo fechado.</p>' +
+      '<p>Usa um aplicativo gratuito chamado <b>ntfy</b>. Leva uns 3 minutos e só precisa fazer uma vez.</p>' +
+      '<button class="grande" id="g-ir">COMEÇAR</button><button class="link" id="g-nao">Agora não</button>', { 'g-ir': avisos1, 'g-nao': avisosDepois });
+  }
+  function avisos1() {
+    guia('av-1', passoAv(1, ehIphone ? 3 : 4) + '<h2>Instale o ntfy</h2><ol><li>Toque em <b>INSTALAR O NTFY</b> e instale pela loja.</li><li>Toque em <b>Abrir</b>.</li><li>Se perguntar sobre notificações, toque em <b>Permitir</b>.</li><li>Volte para esta tela.</li></ol>' +
+      '<button class="grande" id="g-loja">INSTALAR O NTFY</button><button class="segundo" id="g-prox">JÁ INSTALEI. PRÓXIMO PASSO</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-loja': () => window.open(LOJA, '_blank'), 'g-prox': ehIphone ? avisos2i : avisos2, 'g-nao': avisosDepois });
+  }
+  function avisos2() {
+    guia('av-2', passoAv(2, 4) + '<h2>Ligue este controlador no ntfy</h2><p>Toque no botão. O ntfy abre sozinho em <b id="av-nome"></b>. Quando abrir, volte para esta tela.</p>' +
+      '<button class="grande" id="g-liga">LIGAR</button><button class="segundo" id="g-prox">JÁ LIGUEI. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-liga': avisosAbre, 'g-prox': avisos3, 'g-ant': avisos1, 'g-nao': avisosDepois });
+    $('av-nome').textContent = st.estufa || 'Controlador de Cura';
+  }
+  function avisos2i() {
+    guia('av-2', passoAv(2, 3) + '<h2>Ligue este controlador no ntfy</h2><ol><li>Copie o código abaixo.</li><li>Abra o ntfy e toque no <b>+</b>.</li><li>Cole o código no nome do tópico e confirme.</li><li>Volte para esta tela.</li></ol>' +
+      '<div class="desenho"><span class="codigo" id="av-cod"></span></div><button class="grande" id="g-copia">COPIAR O CÓDIGO</button><button class="segundo" id="g-prox">JÁ LIGUEI. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-copia': async () => { try { await navigator.clipboard.writeText(st.av_top); $('g-copia').textContent = 'COPIADO'; } catch (e) { $('g-copia').textContent = 'COPIE À MÃO'; } }, 'g-prox': avisosTeste, 'g-ant': avisos1, 'g-nao': avisosDepois });
+    $('av-cod').textContent = st.av_top;
+  }
+  function avisos3() {
+    guia('av-3', passoAv(3, 4) + '<h2>Deixe o toque como despertador</h2><ol><li>Toque em <b>ABRIR O NTFY</b>.</li><li>Toque nos três pontinhos <b>⋮</b> e em <b>Configurações de inscrição</b>.</li><li>Ligue <b>Entrega instantânea</b>.</li><li>Toque em <b>Mantenha o alerta para a prioridade mais alta</b> e escolha <b>Continuar alertando</b>.</li><li>Volte até a lista do ntfy. Se aparecer um aviso sobre a bateria, toque em <b>Consertar agora</b> e permita.</li><li>Volte para esta tela.</li></ol>' +
+      '<button class="grande" id="g-abre">ABRIR O NTFY</button><button class="segundo" id="g-prox">JÁ FIZ. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
+      { 'g-abre': avisosAbre, 'g-prox': avisosTeste, 'g-ant': avisos2, 'g-nao': avisosDepois });
+  }
+  function avisosTeste() {
+    avTeste = null;
+    guia('av-teste', (avisosLigados() ? '' : passoAv(ehIphone ? 3 : 4, ehIphone ? 3 : 4)) + '<h2>Vamos testar</h2><ol>' + (ehIphone ? '<li>Tire o iPhone do modo silencioso.</li>' : '<li>Aumente o volume do <b>despertador</b> do celular.</li>') +
+      '<li>Toque em <b>TESTAR</b> e <b>apague a tela</b>.</li><li>Em uns 15 segundos o celular deve tocar' + (ehIphone ? '.' : ' sem parar.</li><li>Para calar, arraste o aviso para o lado.') + '</li></ol>' +
+      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button><button class="link" id="g-nao">' + (avisosLigados() ? 'Fechar' : 'Agora não') + '</button>',
+      { 'g-testa': avisosPede, 'g-tocou': avisosPronto, 'g-falhou': avisosFalhou, 'g-nao': () => avisosLigados() ? avisosFecha() : avisosDepois() });
+  }
+  function avisosPede() {
+    if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
+    avTeste = { n: st.av_n, e: st.av_erros };
+    cliente.publish(PREFIXO + '/cmd/aviso', 'teste', { qos: 1 });
+    $('av-res').textContent = 'Pedido enviado. Apague a tela agora.';
+  }
+  function avisosResultado() {
+    if (guiaTela !== 'av-teste') { avTeste = null; return; }
+    if (st.av_n !== avTeste.n) { $('av-res').textContent = 'O controlador mandou o aviso. O celular tocou?'; avTeste = null; }
+    else if (st.av_erros !== avTeste.e) { $('av-res').textContent = 'O controlador não conseguiu mandar o aviso. Confira a internet da estufa e tente de novo.'; avTeste = null; }
+  }
+  function avisosPronto() {
+    guarda.poe('avisos', st.av_top); guarda.poe('avisos_depois', null);
+    guia('av-pronto', '<h2>Avisos ligados</h2><p>Este celular vai tocar quando a sirene da estufa tocar.</p><p>Deixe o celular com internet' + (ehIphone ? '' : ' e com o volume do <b>despertador</b> alto') + '. Se a estufa ficar sem luz ou sem internet, o aviso não chega: a sirene da estufa continua sendo o alarme principal.</p>' +
+      '<button class="grande" id="g-fim">ENTENDI</button>', { 'g-fim': avisosFecha });
+    avisosConfere();
+  }
+  function avisosFalhou() {
+    guia('av-falhou', '<h2>Confira estes pontos</h2><ol>' + (ehIphone
+      ? '<li>Nos Ajustes do iPhone, em Notificações, o <b>ntfy</b> está permitido?</li><li>O código no ntfy está igual ao desta estufa?</li><li>O modo silencioso ou o Foco estão desligados?</li>'
+      : '<li><b>Não chegou nada:</b> nas configurações do celular, em Aplicativos, ntfy, confira se as <b>notificações</b> estão permitidas e se a <b>bateria</b> está sem restrição.</li><li><b>Chegou, mas não tocou:</b> aumente o volume do <b>despertador</b>.</li><li><b>Tocou só uma vez:</b> falta escolher <b>Continuar alertando</b> no passo 3.</li>') +
+      '</ol><button class="grande" id="g-de">TESTAR DE NOVO</button><button class="segundo" id="g-ant">REFAZER OS PASSOS</button><button class="link" id="g-nao">Agora não</button>', { 'g-de': avisosTeste, 'g-ant': avisos1, 'g-nao': avisosDepois });
   }
 
   habilitar();
