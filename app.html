@@ -231,6 +231,15 @@
   .guia .link { min-height: 48px; margin-top: 10px; padding: 0 14px; border: 0; background: none; color: var(--suave); font: 600 .92rem 'Montserrat', sans-serif; text-decoration: underline; cursor: pointer; }
   .guia .barra { height: 14px; border-radius: 7px; background: var(--painel); border: 1px solid var(--borda); overflow: hidden; margin: 0 0 16px; }
   .guia .barra i { display: block; height: 100%; width: 0; background: var(--ok); }
+  .hist-corpo .apagar { width: 100%; min-height: 50px; margin-top: 26px; border: 2px solid #A32626; border-radius: 12px; background: none; color: #FF8A8A; font: 700 .92rem 'Montserrat', sans-serif; cursor: pointer; }
+  .pergunta { display: none; position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.72); align-items: center; justify-content: center; padding: 20px; }
+  .pergunta.mostrar { display: flex; }
+  .pergunta > div { width: 100%; max-width: 360px; background: var(--painel); border: 1px solid var(--borda); border-radius: 16px; padding: 20px; }
+  .pergunta h3 { margin: 0 0 10px; font-size: 1.15rem; }
+  .pergunta p { margin: 0 0 14px; line-height: 1.45; font-size: .95rem; color: #C6D6EC; overflow-wrap: anywhere; }
+  .pergunta button { width: 100%; min-height: 50px; margin-top: 8px; border-radius: 12px; border: 0; font: 700 .95rem 'Montserrat', sans-serif; color: #fff; cursor: pointer; }
+  .pergunta .sim { background: #A32626; }
+  .pergunta .nao { background: #24406B; }
   /* Senha de acesso */
   .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
   .entrar.mostrar { display: block; }
@@ -396,6 +405,13 @@
     <span id="rede"></span>
   </footer>
 </div>
+
+<div class="pergunta" id="pergunta" role="alertdialog" aria-labelledby="perg-tit"><div>
+  <h3 id="perg-tit">Apagar esta cura?</h3>
+  <p id="perg-txt"></p>
+  <button class="nao" id="perg-nao">CANCELAR</button>
+  <button class="sim" id="perg-sim">SIM, APAGAR</button>
+</div></div>
 
 <div class="guia" id="guia" role="dialog" aria-label="Colocar o ícone no celular"><div id="guia-corpo"></div></div>
 
@@ -753,6 +769,7 @@
     if (resto.length === 1) {
       let d; try { d = JSON.parse(msg.toString()); } catch (e) { return; }
       if (d.t === 'lista' && histTela === 'lista') { clearTimeout(histTimer); histCuras = d.curas; histMostraLista(); }
+      if (d.t === 'apagou' && histApagando === d.n) histApagou(d);
       if (d.t === 'dados' && histPedido && histPedido.n === d.n) {
         histPedido.partes = new Array(d.partes); histPedido.total = d.total;
         if (d.partes === 0) { clearTimeout(histTimer); histMostraCura(histPedido.c, []); histPedido = null; }
@@ -789,14 +806,40 @@
     r.push(['Quedas de energia', String(c.quedas)]);
     return r;
   }
+  // Apagar: só com o cadeado liberado, e o controlador precisa ser V2.1 ou mais novo
+  let histApagando = 0;
+  const podeApagar = c => c.est !== 1 && st && /^V(\d+)\.(\d+)/.test(st.fw || '') && (RegExp.$1 * 100 + +RegExp.$2) >= 201;
+  const botaoApagar = c => podeApagar(c) ? '<button class="apagar" id="hist-apagar">APAGAR CURA</button>' : '';
+  function histLigaApagar(c) { if ($('hist-apagar')) $('hist-apagar').onclick = () => histPergunta(c); }
+  function perguntaFecha() { $('pergunta').classList.remove('mostrar'); }
+  function histPergunta(c) {
+    $('perg-txt').innerHTML = '<b>N° ' + c.n + ' · ' + esc(c.nome) + '</b><br>Não dá para recuperar depois.' + (c.salva ? '' : '<br><br>A planilha desta cura <b>ainda não foi baixada</b>. Se precisar dela, cancele e baixe antes.');
+    $('perg-nao').onclick = perguntaFecha;
+    const rotulo = () => $('perg-sim').textContent = liberado() ? 'SIM, APAGAR' : 'LIBERAR CADEADO';
+    rotulo();
+    $('perg-sim').onclick = () => {
+      if (!liberado()) { livreAte = Date.now() + TEMPO_LIVRE; habilitar(); rotulo(); return; }
+      perguntaFecha();
+      histApagando = c.n; $('hist-apagar').disabled = true; $('hist-apagar').textContent = 'APAGANDO…';
+      histPede('x,' + c.n, t => { histApagando = 0; mostrarAviso(t + ' A cura pode não ter sido apagada.', false); if (histTela === 'cura') { $('hist-apagar').disabled = false; $('hist-apagar').textContent = 'APAGAR CURA'; } });
+    };
+    $('pergunta').classList.add('mostrar');
+  }
+  function histApagou(d) {
+    clearTimeout(histTimer); histApagando = 0;
+    if (!d.ok) { mostrarAviso('O controlador não apagou esta cura.', false); if ($('hist-apagar')) { $('hist-apagar').disabled = false; $('hist-apagar').textContent = 'APAGAR CURA'; } return; }
+    histCuras = histCuras.filter(x => x.n !== d.n);
+    mostrarAviso('Cura N° ' + d.n + ' apagada', true);
+    if (histTela === 'cura') history.back(); else if (histTela === 'lista') histMostraLista();
+  }
   function histMostraCura(c, l) {
     let h = '<dl class="hist-res">' + histResumo(c).map(x => '<div><dt>' + x[0] + '</dt><dd>' + esc(x[1]) + '</dd></div>').join('') + '</dl>';
-    if (!l.length) { corpo(h + '<div class="hist-msg">Sem leituras gravadas nesta cura.</div>'); return; }
+    if (!l.length) { corpo(h + '<div class="hist-msg">Sem leituras gravadas nesta cura.</div>' + botaoApagar(c)); histLigaApagar(c); return; }
     h += grafico(l) + '<div class="graf-leg"><span style="color:#FF6A2A">Temperatura</span><span style="color:#FFDD00">Programada</span><span style="color:#2EB8FF">Umidade</span></div>' +
          '<div class="graf-val" id="graf-val">Toque no gráfico para ver os valores.</div>' +
          '<button class="acao" id="hist-baixar">BAIXAR PLANILHA (EXCEL)</button>' +
-         '<p class="hist-msg" style="padding:8px">' + l.length + (l.length === 1 ? ' leitura' : ' leituras') + ', uma a cada 5 minutos.</p>';
-    corpo(h);
+         '<p class="hist-msg" style="padding:8px">' + l.length + (l.length === 1 ? ' leitura' : ' leituras') + ', uma a cada 5 minutos.</p>' + botaoApagar(c);
+    corpo(h); histLigaApagar(c);
     const g = $('hist-corpo').querySelector('.graf'), t0 = l[0].t, t1 = Math.max(l[l.length - 1].t, t0 + 1);
     const ver = e => {
       const q = g.getBoundingClientRect(), x = ((e.clientX - q.left) / q.width * 360 - 30) / 300, t = t0 + Math.min(1, Math.max(0, x)) * (t1 - t0);
@@ -889,7 +932,7 @@
   $('btn-hist').onclick = () => { history.pushState({ hist: 1 }, ''); $('hist').classList.add('mostrar'); histLista(); };
   $('hist-volta').onclick = () => history.back();
   window.addEventListener('popstate', () => {
-    clearTimeout(histTimer); histPedido = null;
+    clearTimeout(histTimer); histPedido = null; histApagando = 0; perguntaFecha();
     if (histTela === 'cura' && histCuras) { histTela = 'lista'; $('hist-tit').textContent = 'Histórico de curas'; histMostraLista(); }
     else { histTela = ''; $('hist').classList.remove('mostrar'); }
   });
