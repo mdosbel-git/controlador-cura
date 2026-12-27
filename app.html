@@ -1196,6 +1196,7 @@
     avId = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join('');
     guarda.poe('av_id', avId);
   }
+  if (temPush) navigator.serviceWorker.getRegistration(ESCOPO).then((x) => x && x.update()).catch(() => {});      // pega o avisos.js novo
   let avisosAbriu = false, avTeste = null, avRefez = false, avLigando = false, vistoDe = 0;
   const permitido = () => temPush && Notification.permission === 'granted';
   const avisosLigados = () => !!st && permitido() && (' ' + (st.av_ids || '') + ' ').includes(' ' + avId + ' ');
@@ -1222,7 +1223,7 @@
     // Este celular já tinha ligado e o controlador não o conhece mais (placa trocada, por exemplo): refaz sozinho
     if (!lig && !avRefez && !avLigando && permitido() && guarda.le('avisos') === '1') { avRefez = true; avisosCadastra().catch((e) => console.error(e)); return; }
     // Abre sozinho uma vez; "Agora não" espera 3 dias. Nunca por cima de outra tela nem do alarme
-    if (lig || avRefez || avisosAbriu || guiaTela || st.sirene || !(ehIphone || ehAndroid) || $('hist').classList.contains('mostrar') || $('pergunta').classList.contains('mostrar')) return;
+    if (lig || avRefez || avisosAbriu || sonoCorre() || guiaTela || st.sirene || !(ehIphone || ehAndroid) || $('hist').classList.contains('mostrar') || $('pergunta').classList.contains('mostrar')) return;
     avisosAbriu = true;
     if (Date.now() - Number(guarda.le('avisos_depois') || 0) > 3 * 86400000) avisosInicio();
   }
@@ -1281,8 +1282,10 @@
     avTeste = null;
     guia('av-teste', '<h2>' + (guarda.le('av_ciente') ? 'Avisos de alarme' : 'Ligado. Vamos testar') + '</h2><ol><li>Deixe o <b>som ligado</b> e o <b>volume das notificações</b> alto.</li>' +
       '<li>Toque em <b>TESTAR</b> e <b>apague a tela</b>.</li><li>Em uns 15 segundos o celular deve tocar uma vez.</li></ol>' +
-      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button><button class="link" id="g-desl">Desligar os avisos neste celular</button>',
-      { 'g-testa': avisosPede, 'g-tocou': avisosPronto, 'g-falhou': avisosFalhou, 'g-desl': avisosDesliga });
+      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button>' + (temSono() ? '<button class="segundo" id="g-sono">TESTAR COM O CELULAR DORMINDO</button>' : '') + '<p id="av-ult" style="margin:14px 0 0;font-size:.9rem"></p><button class="link" id="g-desl">Desligar os avisos neste celular</button>',
+      { 'g-testa': avisosPede, 'g-tocou': avisosTocou, 'g-falhou': avisosFalhou, 'g-desl': avisosDesliga });
+    if ($('g-sono')) $('g-sono').onclick = () => avisosBateria(0);
+    avisoLido('alarme').then((x) => { if (x && $('av-ult')) $('av-ult').textContent = 'Último alarme neste celular: ' + new Date(x.chegou).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ', chegou em ' + demoraTxt(demora(x)) + '.'; });
   }
   function avisosPede() {
     if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
@@ -1295,6 +1298,78 @@
     if (st.av_n !== avTeste.n) { $('av-res').textContent = 'O controlador mandou o aviso. O celular tocou?'; avTeste = null; }
     else if (st.av_erros !== avTeste.e) { $('av-res').textContent = 'O controlador não conseguiu mandar o aviso. Confira a internet da estufa e tente de novo.'; avTeste = null; }
   }
+  // ── Ajuste de bateria e teste com o celular dormindo (programa V2.13 em diante) ──
+  // Muitos celulares congelam o Chrome com a tela apagada, e o aviso só aparece quando a pessoa mexe no celular.
+  const SONO_MS = 300000, SONO_BOM = 20;                // 5 min dormindo; até 20 s é uma chegada boa
+  const temSono = () => { const m = /^V(\d+)\.(\d+)/.exec((st && st.fw) || ''); return ehAndroid && !!m && (+m[1] > 2 || (+m[1] === 2 && +m[2] >= 13)); };
+  const avisoLido = async (qual) => { try { const r = await (await caches.open('avisos-n' + NUM)).match(new URL(ESCOPO + qual, location.href).href); return r ? await r.json() : null; } catch (e) { return null; } };
+  const demora = (x) => Math.max(0, Math.round(x.chegou / 1000 - x.s));
+  const demoraTxt = (n) => n < 90 ? n + ' segundos' : Math.floor(n / 60) + ' min e ' + n % 60 + ' s';
+  let modelo = (/Android[^;]*; ([^;)]+?)(?: Build|\))/.exec(navigator.userAgent) || [])[1] || '';
+  if (modelo === 'K') modelo = '';
+  try { navigator.userAgentData.getHighEntropyValues(['model']).then((x) => { if (x.model) modelo = x.model; }).catch(() => {}); } catch (e) { /* navegador sem essa informação */ }
+  function marca() {
+    if (/^(RMX|CPH|OPD|PH[A-Z]\d|PG[A-Z]|PJ[A-Z]|LE2|KB2|IN2|NE2|DN2|GM19|HD19|AC2|BE2)|realme|oppo|oneplus/i.test(modelo)) return 'oppo';
+    if (/^SM-|samsung/i.test(modelo)) return 'samsung';
+    if (/^(M\d{4}|2\d{3})|redmi|poco|xiaomi|^mi /i.test(modelo)) return 'xiaomi';
+    if (/moto|^XT\d/i.test(modelo)) return 'motorola';
+    return '';
+  }
+  const BATERIA = {
+    oppo: ['Realme, Oppo ou OnePlus', ['Toque em <b>Uso da bateria</b>.', 'Ligue <b>Permitir atividade em segundo plano</b>.', 'Ligue <b>Permitir início automático</b>.']],
+    samsung: ['Samsung', ['Toque em <b>Bateria</b>.', 'Escolha <b>Irrestrito</b> (ou <b>Sem restrição</b>).']],
+    xiaomi: ['Xiaomi, Redmi ou Poco', ['Ligue <b>Início automático</b>.', 'Toque em <b>Economia de bateria</b> e escolha <b>Sem restrições</b>.']],
+    motorola: ['Motorola', ['Toque em <b>Bateria</b> (ou <b>Uso da bateria do app</b>).', 'Escolha <b>Sem restrições</b>.']],
+    '': ['', ['Toque em <b>Bateria</b>.', 'Escolha <b>Sem restrição</b> e ligue o que falar de <b>segundo plano</b> ou <b>início automático</b>.']],
+  };
+  function avisosBateria(i) {
+    const [nome, passos] = BATERIA[marca()], app = i ? 'Cura EDC-26' : 'Chrome';
+    guia('av-bat', '<p class="passo">Ajuste ' + (i + 1) + ' de 2' + (nome ? ' · ' + nome : '') + '</p><h2>Bateria do ' + (i ? 'aplicativo' : 'Chrome') + '</h2>' +
+      (i ? '<p>Agora o mesmo no ícone do aplicativo.</p>' : '<p>Sem este ajuste o celular pode <b>segurar o aviso</b> com a tela apagada.</p>') +
+      '<ol><li>Vá para a tela inicial e <b>segure o dedo</b> no ícone <b>' + app + '</b>.</li><li>Toque no <b>(i)</b> ou em <b>Informações do app</b>.</li>' + passos.map((x) => '<li>' + x + '</li>').join('') + '<li>Volte para cá.</li></ol>' +
+      '<button class="grande" id="g-prox">' + (i ? 'PRONTO. TESTAR' : 'FEITO. PRÓXIMO') + '</button>' + (i ? '<button class="segundo" id="g-ant">Voltar</button>' : '') + '<button class="link" id="g-nao">Agora não</button>',
+      { 'g-prox': i ? avisosDormir : () => avisosBateria(1), 'g-nao': avisosPronto });
+    if ($('g-ant')) $('g-ant').onclick = () => avisosBateria(0);
+  }
+  function avisosDormir() {
+    guia('av-dormir', '<h2>Teste com o celular dormindo</h2><ol><li>Tire o celular do <b>carregador</b>.</li><li>Toque em <b>COMEÇAR</b> e <b>apague a tela</b>.</li><li><b>Não mexa</b> no celular. Em 5 minutos ele deve tocar sozinho.</li><li>Quando tocar, toque no aviso para ver o resultado.</li></ol>' +
+      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">COMEÇAR</button><button class="link" id="g-nao">Agora não</button>', { 'g-testa': avisosSono, 'g-nao': avisosPronto });
+  }
+  function avisosSono() {
+    if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
+    cliente.publish(PREFIXO + '/cmd/aviso', avId + ',s', { qos: 1 });
+    guarda.poe('av_sono', Date.now());
+    avisosSonoVe();
+  }
+  let sonoFase = 0;
+  const sonoCorre = () => { const t = Number(guarda.le('av_sono') || 0); return t && Date.now() - t < 86400000 ? t : 0; };
+  async function avisosSonoVe() {                        // chamado ao começar, ao abrir e ao voltar para o aplicativo
+    const t = sonoCorre();
+    if (!t) return;
+    const x = await avisoLido('teste');
+    if (x && x.chegou > t + SONO_MS - 15000) {
+      guarda.poe('av_sono', null);
+      const n = demora(x), bom = n <= SONO_BOM;
+      if (bom) guarda.poe('av_sono_ok', '1');
+      guia('av-sono-fim', bom
+        ? '<h2>Este celular está pronto</h2><p>O aviso chegou em <b>' + demoraTxt(n) + '</b>, com o celular dormindo.</p><button class="grande" id="g-ir">CONTINUAR</button>'
+        : '<h2>O aviso chegou atrasado</h2><p>Demorou <b>' + demoraTxt(n) + '</b>. O celular está segurando os avisos para economizar bateria.</p><p>Confira o ajuste e teste de novo.</p><button class="grande" id="g-ir">CONFERIR O AJUSTE</button><button class="link" id="g-nao">Agora não</button>',
+        bom ? { 'g-ir': avisosPronto } : { 'g-ir': () => avisosBateria(0), 'g-nao': avisosPronto });
+      return;
+    }
+    const fim = t + SONO_MS, falta = fim - Date.now(), perdeu = falta < -120000, fase = perdeu ? 3 : falta > 0 ? 1 : 2;
+    if (guiaTela === 'av-sono' && fase === sonoFase) return;
+    sonoFase = fase;
+    guia('av-sono', perdeu
+      ? '<h2>O aviso não chegou</h2><p>Confira se a estufa e o celular estão com internet e confira o ajuste da bateria.</p><button class="grande" id="g-ir">CONFERIR O AJUSTE</button><button class="link" id="g-nao">Agora não</button>'
+      : '<h2>' + (falta > 0 ? 'Apague a tela agora' : 'Esperando o aviso') + '</h2><p>' + (falta > 0 ? 'O celular deve tocar sozinho às <b>' + new Date(fim).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '</b>. Não mexa nele até lá.' : 'Já deveria ter tocado. Espere um pouco nesta tela.') + '</p><button class="link" id="g-nao">Cancelar o teste</button>',
+      { 'g-nao': () => { guarda.poe('av_sono', null); avisosPronto(); } });
+    if (perdeu) $('g-ir').onclick = () => { guarda.poe('av_sono', null); avisosBateria(0); };
+    if (!perdeu) guiaTimer = setInterval(() => { if (guiaTela === 'av-sono' && !document.hidden) avisosSonoVe(); }, 3000);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && sonoCorre() && !(st && st.sirene)) avisosSonoVe(); });
+  const avisosTocou = () => temSono() && !guarda.le('av_sono_ok') ? avisosBateria(0) : avisosPronto();
+
   function avisosPronto() {
     guia('av-pronto', '<h2>Para o aviso funcionar</h2><ol><li>Deixe o celular com <b>som ligado</b> e <b>volume alto</b>. No <b>silencioso</b> ou no <b>Não perturbe</b> ele <b>não toca</b>.</li>' +
       '<li>O aviso toca <b>a cada 20 segundos</b> até alguém abrir o aplicativo.</li><li>Sem internet ou sem luz na estufa, o aviso <b>não chega</b>.</li></ol><p>A <b>sirene da estufa</b> continua sendo o alarme principal.</p>' +
@@ -1303,13 +1378,14 @@
   function avisosFalhou() {
     guia('av-falhou', '<h2>Confira estes pontos</h2><ol>' + (ehIphone
       ? '<li>O iPhone está fora do modo silencioso e do <b>Foco</b>?</li><li>Nos Ajustes, em Notificações, <b>Cura EDC-26</b> está com os <b>Sons</b> ligados?</li>'
-      : '<li><b>Chegou, mas não tocou:</b> tire do silencioso e aumente o <b>volume das notificações</b>.</li><li><b>Chegou atrasado ou não chegou:</b> segure o dedo no ícone do aplicativo, toque em <b>Informações do app</b> e, em <b>Bateria</b>, escolha <b>Sem restrição</b>. Faça o mesmo no <b>Chrome</b>.</li>') +
-      '</ol><button class="grande" id="g-de">TESTAR DE NOVO</button><button class="link" id="g-nao">Fechar</button>', { 'g-de': avisosTeste, 'g-nao': avisosFecha });
+      : '<li><b>Chegou, mas não tocou:</b> tire do silencioso e aumente o <b>volume das notificações</b>.</li><li><b>Chegou atrasado ou não chegou:</b> falta o ajuste da bateria.</li>') +
+      '</ol><button class="grande" id="g-de">TESTAR DE NOVO</button>' + (ehAndroid ? '<button class="segundo" id="g-bat">VER O AJUSTE DA BATERIA</button>' : '') + '<button class="link" id="g-nao">Fechar</button>', { 'g-de': avisosTeste, 'g-nao': avisosFecha });
+    if ($('g-bat')) $('g-bat').onclick = () => avisosBateria(0);
   }
   async function avisosDesliga() {
     if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
     cliente.publish(PREFIXO + '/cmd/celular', avId + ',x', { qos: 1 });
-    guarda.poe('avisos', null); guarda.poe('av_ciente', null);
+    guarda.poe('avisos', null); guarda.poe('av_ciente', null); guarda.poe('av_sono', null); guarda.poe('av_sono_ok', null);
     try { const reg = await navigator.serviceWorker.getRegistration(ESCOPO), ins = reg && await reg.pushManager.getSubscription(); if (ins) await ins.unsubscribe(); } catch (e) { console.error(e); }
     avisosDepois();
     mostrarAviso('Avisos desligados neste celular.', true);
@@ -1318,7 +1394,7 @@
   habilitar();
   if (noIcone) guarda.poe('instalado', '1');
   if (guiaPrecisa()) { guarda.le('instalado') ? guiaJaTem() : guiaInicio(); }
-  else if (NUM) conectar();
+  else if (NUM) { conectar(); avisosSonoVe(); }
 </script>
 </body>
 </html>
