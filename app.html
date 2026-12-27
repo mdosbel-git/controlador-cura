@@ -1285,7 +1285,10 @@
       '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button>' + (temSono() ? '<button class="segundo" id="g-sono">TESTAR COM O CELULAR DORMINDO</button>' : '') + '<p id="av-ult" style="margin:14px 0 0;font-size:.9rem"></p><button class="link" id="g-desl">Desligar os avisos neste celular</button>',
       { 'g-testa': avisosPede, 'g-tocou': avisosTocou, 'g-falhou': avisosFalhou, 'g-desl': avisosDesliga });
     if ($('g-sono')) $('g-sono').onclick = () => avisosBateria(0);
-    avisoLido('alarme').then((x) => { if (x && $('av-ult')) $('av-ult').textContent = 'Último alarme neste celular: ' + new Date(x.chegou).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ', chegou em ' + demoraTxt(demora(x)) + '.'; });
+    avisoLido('alarme').then((x) => { if (!x || !$('av-ult')) return;
+      const h = (t, op) => new Date(t).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', ...op });
+      $('av-ult').innerHTML = 'Último alarme neste celular: ' + h(x.pri || x.chegou, { day: '2-digit', month: '2-digit' }) + '.<br>Avisos que chegaram: <b>' + (x.vezes || 1) + '</b>. O último às ' + h(x.chegou) + ', em ' + demoraTxt(demora(x)) + '.';
+    });
   }
   function avisosPede() {
     if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
