@@ -163,6 +163,7 @@
   }
   .parcial .acao { flex: 1; }
 
+  #sp-titulo { display: inline-block; font-size: .9em; padding-right: 10px; white-space: nowrap; }
   /* Rodapé e avisos */
   footer button { border: 0; background: none; padding: 10px 6px 0; margin: -10px 0 0; line-height: 1; font-family: 'Montserrat', sans-serif; font-size: inherit; font-weight: 700; color: #00E676; cursor: pointer; white-space: nowrap; }
   footer button.falta { color: #FFB300; text-decoration: underline; }
@@ -570,7 +571,7 @@
       else desconectar();
     };
     if (document.hidden) timerFundo = setTimeout(larga, 30000);
-    else { abriuEm = Date.now(); conectar(); }
+    else { abriuEm = Date.now(); chegou = true; conectar(); }
   });
 
   function receber(topico, msg, pacote) {
@@ -670,6 +671,7 @@
   // ── Alarme no celular: sirene, vibração e faixa vermelha enquanto a da estufa toca ──
   // O navegador só libera o som depois de um toque na tela.
   let som = null, sireneLoop = null, calado = 0;       // calado = motivos já silenciados neste celular
+  let sabido = 0, chegou = true;                       // sabido = a pessoa abriu o aplicativo com o alarme já tocando: faixa sem som
   const somLigado = () => !!som && som.state === 'running';
   const sireneTocando = () => sireneLoop !== null;
   function somLibera() {
@@ -696,25 +698,34 @@
     const n = v => v === null || v === undefined ? '--' : v.toFixed(1).replace('.', ',');
     $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
     const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
-    $('sirene-txt').textContent = (st.estufa ? st.estufa + '. ' : '') + d + (somLigado() ? '' : ' Toque na tela para ouvir.');
+    $('sirene-txt').textContent = (st.estufa ? st.estufa + '. ' : '') + d + (!sireneTocando() || somLigado() ? '' : ' Toque na tela para ouvir.');
+    $('sirene-calar').textContent = sireneTocando() ? 'SILENCIAR NESTE CELULAR' : 'ENTENDI';
+  }
+  function sireneMuda() {
+    if (sireneLoop !== null) { clearInterval(sireneLoop); sireneLoop = null; if (navigator.vibrate) navigator.vibrate(0); }
   }
   function sirenePara() {
-    if (sireneLoop !== null) { clearInterval(sireneLoop); sireneLoop = null; if (navigator.vibrate) navigator.vibrate(0); }
+    sireneMuda();
     $('sirene').classList.remove('mostrar');
   }
   function sireneConfere(aoVivo) {
     const m = st.sirene ? (st.motivo || 8) : 0;
-    calado &= m;                                         // o que normalizou volta a tocar se acontecer de novo
+    calado &= m; sabido &= m;                            // o que normalizou volta a tocar se acontecer de novo
+    if (aoVivo && chegou && !document.hidden) {          // abriu ou voltou agora: já está vendo, não precisa de som
+      chegou = false;
+      if (Date.now() - abriuEm < 60000) sabido |= m;
+    }
     if (!m || !(m & ~calado)) { sirenePara(); return; }
-    if (!sireneTocando()) {
-      if (!aoVivo) return;                               // leitura guardada no servidor: pode ser antiga
-      $('sirene').classList.add('mostrar');
+    if (!sireneTocando() && !aoVivo) return;             // leitura guardada no servidor: pode ser antiga
+    $('sirene').classList.add('mostrar');
+    if (!(m & ~calado & ~sabido)) sireneMuda();
+    else if (!sireneTocando()) {
       sireneLoop = setInterval(sireneToque, 1000);
       sireneToque();
     }
     sireneTexto();
   }
-  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); avisosVisto_(); mostrarAviso('Silenciado só neste celular. A sirene da estufa continua.', true); };
+  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); avisosVisto_(); mostrarAviso('A sirene da estufa continua tocando.', true); };
   for (const e of ['pointerup', 'touchend', 'keydown']) document.addEventListener(e, somLibera, { capture: true, passive: true });
 
   function render() {
@@ -774,7 +785,9 @@
     ft.className = 'flap-status' + (st.flap_alerta ? ' alerta' : '');
     $('flap-barra').style.width = (st.flap_valida ? st.flap_pos : 0) + '%';
 
-    $('data-hora').textContent = st.hora + (st.data ? '  ' + st.data : '');
+    // "domingo, 27 de dezembro..." vira "dom, 27/12", para caber no rodapé
+    const dm = /^(\S{3})[^,]*,\s*(\d+) de (\S{3})/i.exec(st.data || ''), mes = dm ? 'janfevmarabrmaijunjulagosetoutnovdez'.indexOf(dm[3].toLowerCase()) / 3 + 1 : 0;
+    $('data-hora').textContent = st.hora + (dm && mes >= 1 ? '  ' + dm[1] + ', ' + dm[2] + '/' + String(mes).padStart(2, '0') : st.data ? '  ' + st.data : '');
     $('rede').textContent = st.wifi ? 'Wi-Fi: ' + st.wifi : '';
     atualizarConexao();
   }
