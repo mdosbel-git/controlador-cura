@@ -561,7 +561,7 @@
 
   // Página em segundo plano por 30 s: desconecta, para não gastar a cota do servidor.
   // Ao voltar, conecta de novo sozinha.
-  let timerFundo = null;
+  let timerFundo = null, abriuEm = Date.now();      // abriuEm = quando a pessoa abriu ou voltou para o aplicativo
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timerFundo);
     const larga = () => {
@@ -570,7 +570,7 @@
       else desconectar();
     };
     if (document.hidden) timerFundo = setTimeout(larga, 30000);
-    else conectar();
+    else { abriuEm = Date.now(); conectar(); }
   });
 
   function receber(topico, msg, pacote) {
@@ -714,7 +714,7 @@
     }
     sireneTexto();
   }
-  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); mostrarAviso('Silenciado só neste celular. A sirene da estufa continua.', true); };
+  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); avisosVisto_(); mostrarAviso('Silenciado só neste celular. A sirene da estufa continua.', true); };
   for (const e of ['pointerup', 'touchend', 'keydown']) document.addEventListener(e, somLibera, { capture: true, passive: true });
 
   function render() {
@@ -1174,70 +1174,107 @@
     return Date.now() - Number(guarda.le('guia_depois') || 0) > 7 * 86400000;
   }
 
-  // ── Avisos no celular pelo ntfy: passo a passo, só com programa V2.2 em diante ──
-  // guarda 'avisos' = endereço em que este celular foi ligado e testado
-  const LOJA = ehIphone ? 'https://apps.apple.com/br/app/ntfy/id1625396347' : 'https://play.google.com/store/apps/details?id=io.heckel.ntfy';
-  let avisosVisto = false, avTeste = null;
-  const avisosLigados = () => !!st && !!st.av_top && guarda.le('avisos') === st.av_top;
+  // ── Avisos no celular pelo próprio aplicativo (Web Push), com programa V2.4 em diante ──
+  // O celular pede permissão uma vez; o endereço dele vai para o controlador, que avisa direto.
+  const temPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const ESCOPO = './avisos-n' + NUM + '/';               // um cadastro por controlador neste celular
+  let avId = guarda.le('av_id');
+  if (!/^[a-z0-9]{8}$/.test(avId || '')) {
+    avId = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => 'abcdefghjkmnpqrstuvwxyz23456789'[x % 31]).join('');
+    guarda.poe('av_id', avId);
+  }
+  let avisosAbriu = false, avTeste = null, avRefez = false, avLigando = false, vistoDe = 0;
+  const permitido = () => temPush && Notification.permission === 'granted';
+  const avisosLigados = () => !!st && permitido() && (' ' + (st.av_ids || '') + ' ').includes(' ' + avId + ' ');
+
+  // Alguém abriu o aplicativo durante o alarme: o controlador para de insistir em todos os celulares
+  function avisosVisto_() {
+    if (!st || !st.av_chave || !st.sirene || !cliente.connected) return;
+    vistoDe = st.motivo || 8;
+    cliente.publish(PREFIXO + '/cmd/aviso', 'visto', { qos: 1 });
+  }
+
   function avisosConfere() {
-    const b = $('btn-avisos'), pode = !!st && !!st.av_top && (ehIphone || ehAndroid);
+    if (!st.sirene) vistoDe = 0;
+    // só conta quem abriu ou voltou agora: um aplicativo esquecido aberto não cala os outros celulares
+    else if (controladorOnline() && !document.hidden && Date.now() - abriuEm < 60000 && (st.motivo || 8) & ~vistoDe) avisosVisto_();
+    const b = $('btn-avisos'), pode = !!st.av_chave && (temPush || (ehIphone && !noIcone));
     b.hidden = !pode;
     if (!pode) return;
     const lig = avisosLigados();
     b.textContent = lig ? 'Avisos ligados' : 'LIGAR AVISOS'; b.className = lig ? '' : 'falta';
     if (avTeste) avisosResultado();
+    if (lig && avLigando) { avLigando = false; guarda.poe('avisos', '1'); avisosTeste(); }
+    if (!controladorOnline()) return;
+    // Este celular já tinha ligado e o controlador não o conhece mais (placa trocada, por exemplo): refaz sozinho
+    if (!lig && !avRefez && !avLigando && permitido() && guarda.le('avisos') === '1') { avRefez = true; avisosCadastra().catch((e) => console.error(e)); return; }
     // Abre sozinho uma vez; "Agora não" espera 3 dias. Nunca por cima de outra tela nem do alarme
-    if (lig || avisosVisto || guiaTela || st.sirene || !controladorOnline() || $('hist').classList.contains('mostrar') || $('pergunta').classList.contains('mostrar')) return;
-    avisosVisto = true;
+    if (lig || avRefez || avisosAbriu || guiaTela || st.sirene || !(ehIphone || ehAndroid) || $('hist').classList.contains('mostrar') || $('pergunta').classList.contains('mostrar')) return;
+    avisosAbriu = true;
     if (Date.now() - Number(guarda.le('avisos_depois') || 0) > 3 * 86400000) avisosInicio();
   }
   $('btn-avisos').onclick = () => avisosLigados() ? avisosTeste() : avisosInicio();
   function avisosDepois() { guarda.poe('avisos_depois', Date.now()); avisosFecha(); }
-  function avisosFecha() { avTeste = null; clearInterval(guiaTimer); guiaTela = ''; $('guia').classList.remove('mostrar'); }
-  // Abre o ntfy já na estufa certa. Sem o ntfy instalado, vai para a loja
-  function avisosAbre() {
-    const nome = encodeURIComponent(st.estufa || 'Controlador de Cura');
-    location.href = 'intent://ntfy.sh/' + st.av_top + '?display=' + nome + '#Intent;scheme=ntfy;package=io.heckel.ntfy;S.browser_fallback_url=' + encodeURIComponent(LOJA) + ';end';
+  function avisosFecha() { avTeste = null; avLigando = false; clearInterval(guiaTimer); guiaTela = ''; $('guia').classList.remove('mostrar'); }
+
+  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const deB64 = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  async function avisosCadastra() {
+    const chave = st.av_chave;
+    const reg = await navigator.serviceWorker.register('avisos.js?n=' + NUM, { scope: ESCOPO });
+    for (let i = 0; i < 100 && !reg.active; i++) await new Promise((ok) => setTimeout(ok, 100));
+    let ins = await reg.pushManager.getSubscription();
+    if (ins && (!ins.options.applicationServerKey || b64(ins.options.applicationServerKey) !== chave)) { await ins.unsubscribe(); ins = null; }
+    if (!ins) ins = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: deB64(chave) });
+    const dados = [avId, b64(ins.getKey('p256dh')), b64(ins.getKey('auth')), ins.endpoint].join(',');
+    if (dados.length > 480) throw new Error('endereco grande');
+    if (!cliente.connected) throw new Error('sem conexao');
+    cliente.publish(PREFIXO + '/cmd/celular', dados, { qos: 1 });
   }
-  const passoAv = (n, t) => '<div class="passo">Avisos: passo ' + n + ' de ' + t + '</div>';
+
   function avisosInicio() {
-    guia('av-inicio', '<h2>Falta ligar os avisos de alarme</h2><p>Com eles, este celular <b>toca sozinho</b> quando a sirene da estufa tocar, mesmo com a tela apagada e o aplicativo fechado.</p>' +
-      '<p>Usa um aplicativo gratuito chamado <b>ntfy</b>. Leva uns 3 minutos e só precisa fazer uma vez.</p>' +
-      '<button class="grande" id="g-ir">COMEÇAR</button><button class="link" id="g-nao">Agora não</button>', { 'g-ir': avisos1, 'g-nao': avisosDepois });
+    if (!temPush) {      // iPhone fora do ícone: só funciona com o aplicativo instalado
+      guia('av-inicio', '<h2>Instale o aplicativo primeiro</h2><p>No iPhone, os avisos de alarme só funcionam abrindo pelo ícone na tela inicial.</p><button class="grande" id="g-ir">VER COMO INSTALAR</button><button class="link" id="g-nao">Agora não</button>',
+        { 'g-ir': guiaInicio, 'g-nao': avisosDepois });
+      return;
+    }
+    if (Notification.permission === 'denied') { avisosBloqueado(); return; }
+    guia('av-inicio', '<h2>Ligue os avisos de alarme</h2><p>Quando a sirene da estufa tocar, este celular <b>toca também</b>, mesmo com a tela apagada e o aplicativo fechado.</p>' +
+      '<p>Toque em <b>LIGAR</b> e, quando o celular perguntar, em <b>Permitir</b>.</p><p id="av-res" role="status"></p>' +
+      '<button class="grande" id="g-ir">LIGAR</button><button class="link" id="g-nao">Agora não</button>', { 'g-ir': avisosLiga, 'g-nao': avisosDepois });
   }
-  function avisos1() {
-    guia('av-1', passoAv(1, ehIphone ? 3 : 4) + '<h2>Instale o ntfy</h2><ol><li>Toque em <b>INSTALAR O NTFY</b> e instale pela loja.</li><li>Toque em <b>Abrir</b>.</li><li>Se perguntar sobre notificações, toque em <b>Permitir</b>.</li><li>Volte para esta tela.</li></ol>' +
-      '<button class="grande" id="g-loja">INSTALAR O NTFY</button><button class="segundo" id="g-prox">JÁ INSTALEI. PRÓXIMO PASSO</button><button class="link" id="g-nao">Agora não</button>',
-      { 'g-loja': () => window.open(LOJA, '_blank'), 'g-prox': ehIphone ? avisos2i : avisos2, 'g-nao': avisosDepois });
+  async function avisosLiga() {
+    const diz = (t) => { const e = $('av-res'); if (e) e.textContent = t; };
+    if (!cliente.connected || !controladorOnline()) { diz('O controlador está sem conexão agora. Tente daqui a pouco.'); return; }
+    let p;
+    try { p = await Notification.requestPermission(); } catch (e) { p = 'default'; }
+    if (p === 'denied') { avisosBloqueado(); return; }
+    if (p !== 'granted') { diz('Falta tocar em Permitir. Tente de novo.'); return; }
+    $('g-ir').disabled = true; diz('Ligando...');
+    const falhou = (t) => { avLigando = false; if (guiaTela !== 'av-inicio') return; $('g-ir').disabled = false; diz(t); };
+    try {
+      avLigando = true;
+      await avisosCadastra();
+      setTimeout(() => { if (avLigando) falhou('O controlador não respondeu. Tente de novo.'); }, 15000);      // quando confirma, a tela do teste abre sozinha
+    } catch (e) { console.error(e); falhou('Não foi possível ligar neste celular. Confira a internet e tente de novo.'); }
   }
-  function avisos2() {
-    guia('av-2', passoAv(2, 4) + '<h2>Ligue este controlador no ntfy</h2><p>Toque no botão. O ntfy abre sozinho em <b id="av-nome"></b>. Quando abrir, volte para esta tela.</p>' +
-      '<button class="grande" id="g-liga">LIGAR</button><button class="segundo" id="g-prox">JÁ LIGUEI. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
-      { 'g-liga': avisosAbre, 'g-prox': avisos3, 'g-ant': avisos1, 'g-nao': avisosDepois });
-    $('av-nome').textContent = st.estufa || 'Controlador de Cura';
-  }
-  function avisos2i() {
-    guia('av-2', passoAv(2, 3) + '<h2>Ligue este controlador no ntfy</h2><ol><li>Copie o código abaixo.</li><li>Abra o ntfy e toque no <b>+</b>.</li><li>Cole o código no nome do tópico e confirme.</li><li>Volte para esta tela.</li></ol>' +
-      '<div class="desenho"><span class="codigo" id="av-cod"></span></div><button class="grande" id="g-copia">COPIAR O CÓDIGO</button><button class="segundo" id="g-prox">JÁ LIGUEI. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
-      { 'g-copia': async () => { try { await navigator.clipboard.writeText(st.av_top); $('g-copia').textContent = 'COPIADO'; } catch (e) { $('g-copia').textContent = 'COPIE À MÃO'; } }, 'g-prox': avisosTeste, 'g-ant': avisos1, 'g-nao': avisosDepois });
-    $('av-cod').textContent = st.av_top;
-  }
-  function avisos3() {
-    guia('av-3', passoAv(3, 4) + '<h2>Deixe o toque como despertador</h2><ol><li>Toque em <b>ABRIR O NTFY</b>.</li><li>Toque nos três pontinhos <b>⋮</b> e em <b>Configurações de inscrição</b>.</li><li>Ligue <b>Entrega instantânea</b>.</li><li>Toque em <b>Mantenha o alerta para a prioridade mais alta</b> e escolha <b>Continuar alertando</b>.</li><li>Volte até a lista do ntfy. Se aparecer um aviso sobre a bateria, toque em <b>Consertar agora</b> e permita.</li><li>Volte para esta tela.</li></ol>' +
-      '<button class="grande" id="g-abre">ABRIR O NTFY</button><button class="segundo" id="g-prox">JÁ FIZ. PRÓXIMO PASSO</button><button class="segundo" id="g-ant">VOLTAR</button><button class="link" id="g-nao">Agora não</button>',
-      { 'g-abre': avisosAbre, 'g-prox': avisosTeste, 'g-ant': avisos2, 'g-nao': avisosDepois });
+  function avisosBloqueado() {
+    guia('av-bloq', '<h2>Os avisos estão bloqueados</h2><p>Este celular não deixa o aplicativo avisar. Para liberar:</p><ol>' + (ehIphone
+      ? '<li>Abra os <b>Ajustes</b> do iPhone.</li><li>Entre em <b>Notificações</b> e procure <b>Cura EDC-26</b>.</li><li>Ligue <b>Permitir Notificações</b>.</li>'
+      : '<li>Volte para a tela inicial e <b>segure o dedo</b> no ícone do Controlador de Cura.</li><li>Toque em <b>Informações do app</b> e em <b>Notificações</b>.</li><li>Ligue <b>Permitir</b>.</li>') +
+      '<li>Feche o aplicativo e abra de novo.</li></ol><button class="grande" id="g-ir">JÁ LIBEREI</button><button class="link" id="g-nao">Agora não</button>', { 'g-ir': avisosInicio, 'g-nao': avisosDepois });
   }
   function avisosTeste() {
     avTeste = null;
-    guia('av-teste', (avisosLigados() ? '' : passoAv(ehIphone ? 3 : 4, ehIphone ? 3 : 4)) + '<h2>Vamos testar</h2><ol>' + (ehIphone ? '<li>Tire o iPhone do modo silencioso.</li>' : '<li>Aumente o volume do <b>despertador</b> do celular.</li>') +
-      '<li>Toque em <b>TESTAR</b> e <b>apague a tela</b>.</li><li>Em uns 15 segundos o celular deve tocar' + (ehIphone ? '.' : ' sem parar.</li><li>Para calar, arraste o aviso para o lado.') + '</li></ol>' +
-      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button><button class="link" id="g-nao">' + (avisosLigados() ? 'Fechar' : 'Agora não') + '</button>',
-      { 'g-testa': avisosPede, 'g-tocou': avisosPronto, 'g-falhou': avisosFalhou, 'g-nao': () => avisosLigados() ? avisosFecha() : avisosDepois() });
+    guia('av-teste', '<h2>' + (guarda.le('av_ciente') ? 'Avisos de alarme' : 'Ligado. Vamos testar') + '</h2><ol><li>Deixe o <b>som ligado</b> e o <b>volume das notificações</b> alto.</li>' +
+      '<li>Toque em <b>TESTAR</b> e <b>apague a tela</b>.</li><li>Em uns 15 segundos o celular deve tocar uma vez.</li></ol>' +
+      '<p id="av-res" role="status"></p><button class="grande" id="g-testa">TESTAR</button><button class="segundo" id="g-tocou">TOCOU. ESTÁ CERTO</button><button class="segundo" id="g-falhou">NÃO TOCOU</button><button class="link" id="g-desl">Desligar os avisos neste celular</button>',
+      { 'g-testa': avisosPede, 'g-tocou': avisosPronto, 'g-falhou': avisosFalhou, 'g-desl': avisosDesliga });
   }
   function avisosPede() {
     if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
     avTeste = { n: st.av_n, e: st.av_erros };
-    cliente.publish(PREFIXO + '/cmd/aviso', 'teste', { qos: 1 });
+    cliente.publish(PREFIXO + '/cmd/aviso', avId + ',t', { qos: 1 });
     $('av-res').textContent = 'Pedido enviado. Apague a tela agora.';
   }
   function avisosResultado() {
@@ -1246,16 +1283,23 @@
     else if (st.av_erros !== avTeste.e) { $('av-res').textContent = 'O controlador não conseguiu mandar o aviso. Confira a internet da estufa e tente de novo.'; avTeste = null; }
   }
   function avisosPronto() {
-    guarda.poe('avisos', st.av_top); guarda.poe('avisos_depois', null);
-    guia('av-pronto', '<h2>Avisos ligados</h2><p>Este celular vai tocar quando a sirene da estufa tocar.</p><p>Deixe o celular com internet' + (ehIphone ? '' : ' e com o volume do <b>despertador</b> alto') + '. Se a estufa ficar sem luz ou sem internet, o aviso não chega: a sirene da estufa continua sendo o alarme principal.</p>' +
-      '<button class="grande" id="g-fim">ENTENDI</button>', { 'g-fim': avisosFecha });
-    avisosConfere();
+    guia('av-pronto', '<h2>Para o aviso funcionar</h2><ol><li>Deixe o celular com <b>som ligado</b> e <b>volume alto</b>. No <b>silencioso</b> ou no <b>Não perturbe</b> ele <b>não toca</b>.</li>' +
+      '<li>O aviso toca <b>a cada 20 segundos</b> até alguém abrir o aplicativo.</li><li>Sem internet ou sem luz na estufa, o aviso <b>não chega</b>.</li></ol><p>A <b>sirene da estufa</b> continua sendo o alarme principal.</p>' +
+      '<button class="grande" id="g-fim">ENTENDI</button>', { 'g-fim': () => { guarda.poe('av_ciente', '1'); guarda.poe('avisos_depois', null); avisosFecha(); } });
   }
   function avisosFalhou() {
     guia('av-falhou', '<h2>Confira estes pontos</h2><ol>' + (ehIphone
-      ? '<li>Nos Ajustes do iPhone, em Notificações, o <b>ntfy</b> está permitido?</li><li>O código no ntfy está igual ao desta estufa?</li><li>O modo silencioso ou o Foco estão desligados?</li>'
-      : '<li><b>Não chegou nada:</b> nas configurações do celular, em Aplicativos, ntfy, confira se as <b>notificações</b> estão permitidas e se a <b>bateria</b> está sem restrição.</li><li><b>Chegou, mas não tocou:</b> aumente o volume do <b>despertador</b>.</li><li><b>Tocou só uma vez:</b> falta escolher <b>Continuar alertando</b> no passo 3.</li>') +
-      '</ol><button class="grande" id="g-de">TESTAR DE NOVO</button><button class="segundo" id="g-ant">REFAZER OS PASSOS</button><button class="link" id="g-nao">Agora não</button>', { 'g-de': avisosTeste, 'g-ant': avisos1, 'g-nao': avisosDepois });
+      ? '<li>O iPhone está fora do modo silencioso e do <b>Foco</b>?</li><li>Nos Ajustes, em Notificações, <b>Cura EDC-26</b> está com os <b>Sons</b> ligados?</li>'
+      : '<li><b>Chegou, mas não tocou:</b> tire do silencioso e aumente o <b>volume das notificações</b>.</li><li><b>Chegou atrasado ou não chegou:</b> segure o dedo no ícone do aplicativo, toque em <b>Informações do app</b> e, em <b>Bateria</b>, escolha <b>Sem restrição</b>. Faça o mesmo no <b>Chrome</b>.</li>') +
+      '</ol><button class="grande" id="g-de">TESTAR DE NOVO</button><button class="link" id="g-nao">Fechar</button>', { 'g-de': avisosTeste, 'g-nao': avisosFecha });
+  }
+  async function avisosDesliga() {
+    if (!cliente.connected || !controladorOnline()) { $('av-res').textContent = 'O controlador está sem conexão agora. Tente daqui a pouco.'; return; }
+    cliente.publish(PREFIXO + '/cmd/celular', avId + ',x', { qos: 1 });
+    guarda.poe('avisos', null); guarda.poe('av_ciente', null);
+    try { const reg = await navigator.serviceWorker.getRegistration(ESCOPO), ins = reg && await reg.pushManager.getSubscription(); if (ins) await ins.unsubscribe(); } catch (e) { console.error(e); }
+    avisosDepois();
+    mostrarAviso('Avisos desligados neste celular.', true);
   }
 
   habilitar();
