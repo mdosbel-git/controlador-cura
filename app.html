@@ -117,6 +117,8 @@
   .linha-titulo h2 { margin: 0; font-size: .85rem; font-weight: 600; color: var(--suave); }
   #rampa { display: block; color: #66DD88; font-weight: 700; font-variant-numeric: tabular-nums; }
   #rampa:empty { display: none; }
+  .faixa-u { font-size: .74rem; font-weight: 600; color: var(--suave); white-space: nowrap; }
+  .faixa-u:empty { display: none; }
   .ajuste { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .ajuste .sp { font-size: 3rem; font-weight: 800; color: var(--setpoint); font-variant-numeric: tabular-nums; }
   .mais-menos {
@@ -131,6 +133,9 @@
     background: var(--manual); min-width: 120px;
   }
   .com-cadeado .modo:disabled { opacity: .7; cursor: not-allowed; }
+  .modo.chuva { background: #1667C7; color: #fff; }
+  .sec-alarme { gap: 8px; }
+  .modo.chuva-off { background: #1B2738; color: var(--suave); }
   .modo.auto-t { background: var(--auto-t); }
   .modo.auto-u { background: var(--auto-u); }
   .modo.alarme-on  { background: var(--alarme); }
@@ -359,6 +364,7 @@
     <div class="painel leitura u">
       <h2>Umidade</h2>
       <div class="valor"><span id="umid">--</span><small>%</small></div>
+      <span class="faixa-u" id="umid-faixa"></span>
     </div>
     <div class="painel leitura t" id="turbina" hidden>
       <h2>Turbina</h2>
@@ -412,6 +418,7 @@
 
   <section class="painel linha-titulo sec-alarme" style="margin-bottom:10px">
     <h2 id="alarme-tit">Alarme de temperatura</h2>
+    <button class="modo" id="chuva" hidden>DIAS CHUVOSOS</button>
     <button class="modo alarme-on" id="alarme">ALARME ON</button>
   </section>
 
@@ -696,8 +703,8 @@
   function sireneTexto() {
     let m = st.motivo || 0; if (st.temp === null) m &= ~2;
     const n = v => v === null || v === undefined ? '--' : v.toFixed(1).replace('.', ',');
-    $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
-    const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
+    $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 8 ? 'VERIFIQUE O FOGO' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
+    const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 8 ? 'A turbina está ligada há 15 minutos e a temperatura não subiu.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
     $('sirene-txt').textContent = (st.estufa ? st.estufa + '. ' : '') + d + (!sireneTocando() || somLigado() ? '' : ' Toque na tela para ouvir.');
     $('sirene-calar').textContent = sireneTocando() ? 'SILENCIAR NESTE CELULAR' : 'ENTENDI';
   }
@@ -709,7 +716,7 @@
     $('sirene').classList.remove('mostrar');
   }
   function sireneConfere(aoVivo) {
-    const m = st.sirene ? (st.motivo || 8) : 0;
+    const m = st.sirene ? (st.motivo || 128) : 0;
     calado &= m; sabido &= m;                            // o que normalizou volta a tocar se acontecer de novo
     if (aoVivo && chegou && !document.hidden) {          // abriu ou voltou agora: já está vendo, não precisa de som
       chegou = false;
@@ -725,7 +732,7 @@
     }
     sireneTexto();
   }
-  $('sirene-calar').onclick = () => { calado = st.motivo || 8; sirenePara(); avisosVisto_(); mostrarAviso('A sirene da estufa continua tocando.', true); };
+  $('sirene-calar').onclick = () => { calado = st.motivo || 128; sirenePara(); avisosVisto_(); mostrarAviso('A sirene da estufa continua tocando.', true); };
   for (const e of ['pointerup', 'touchend', 'keydown']) document.addEventListener(e, somLibera, { capture: true, passive: true });
 
   function render() {
@@ -773,11 +780,17 @@
     mu.textContent = st.auto_umid ? 'AUTO UMID' : 'MANUAL UMID';
     mu.className = 'modo' + (st.auto_umid ? ' auto-u' : '');
 
+    const ch = $('chuva');                               // programa V2.16 em diante
+    ch.hidden = st.chuva === undefined;
+    ch.textContent = st.chuva ? 'CHUVOSO -4%' : 'DIAS CHUVOSOS';
+    ch.className = 'modo ' + (st.chuva ? 'chuva' : 'chuva-off');
+    $('umid-faixa').textContent = st.umid_hi ? st.umid_lo + ' a ' + st.umid_hi + '%' : '';
+
     const al = $('alarme');
     al.textContent = st.sirene ? 'ALARME TOCANDO' : (st.alarme ? 'ALARME ON' : 'ALARME OFF');
     al.className = 'modo ' + (st.alarme ? 'alarme-on' : 'alarme-off') + (st.sirene ? ' tocando' : '');
     const mot = st.sirene ? st.motivo || 0 : 0;
-    $('alarme-tit').textContent = mot & 2 ? 'Temperatura alta' : mot & 4 ? 'Sensor sem leitura' : mot & 1 ? 'Fim da etapa' : 'Alarme de temperatura';
+    $('alarme-tit').textContent = mot & 2 ? 'Temperatura alta' : mot & 4 ? 'Sensor sem leitura' : mot & 8 ? 'Verifique o fogo' : mot & 1 ? 'Fim da etapa' : 'Alarme de temperatura';
     $('alarme-tit').classList.toggle('motivo', mot > 0);
 
     const ft = $('flap-txt');
@@ -802,6 +815,7 @@
         t = '+' + st.rampa_inc + '°F em ' + Math.floor(f / 60) + ':' + String(f % 60).padStart(2, '0');
       } else if (st.rampa === -2) t = 'Rampa no limite da etapa';
       else if (st.rampa === -3) t = 'Rampa pausada (sensor)';
+      else if (st.rampa === -4) t = 'Esperando a umidade baixar';
     }
     if ($('rampa').textContent !== t) $('rampa').textContent = t;
   }
@@ -989,15 +1003,52 @@
     const ev = t => t <= 3 ? 'Etapa: ' + ETAPAS[t] : t === 10 ? 'Voltou da falta de energia' : t === 11 ? 'Atingiu a temperatura programada' : t === 12 ? 'Controlador reiniciou' : 'Outro';
     for (const e of c.ev) R.push([dataBR(e[0]), ev(e[1])]);
     const S = R.map((x, i) => lin(x, i + 1, [x[0] === 'Acontecimentos' ? 1 : 0, 0]));
+    // Primeira folha: dados da fornada para o operador preencher (amarelo); o resto se calcula sozinho
+    const F = [], mescla = [];
+    const poe = (vs, est) => F.push(lin(vs, F.length + 1, est));
+    const conta = (rotulo, f, est, nota) => { const n = F.length + 1; F.push('<row r="' + n + '">' + cel(rotulo, 0, n, 0) + '<c r="B' + n + '" s="' + est + '" t="str"><f>' + esc(f) + '</f><v></v></c>' + cel(nota || null, 2, n, 9) + '</row>'); };
+    const vazio = (rotulo, est, nota) => { const n = F.length + 1; F.push('<row r="' + n + '">' + cel(rotulo, 0, n, 0) + '<c r="B' + n + '" s="' + est + '"/>' + cel(nota || null, 2, n, 9) + '</row>'); return 'B' + n; };
+    const fimT = c.est === 1 ? null : c.fim;
+    poe(['DADOS DA FORNADA'], 4);
+    poe(['Preencha os campos em amarelo. O resto se calcula sozinho.'], 9);
+    poe([''], 0);
+    poe(['Cura', ''], 1);
+    for (const x of [...(st && st.estufa ? [['Estufa', st.estufa]] : []), ['Cura', 'N° ' + c.n + ' - ' + c.nome], ['Início', dataBR(c.ini)], ['Fim', fimT === null ? 'Em andamento' : dataBR(fimT)],
+      ...(fimT !== null && c.ini >= HORA_OK && fimT >= c.ini ? [['Duração', duracao(fimT - c.ini)]] : [])]) poe(x, 0);
+    poe([''], 0);
+    poe(['Colheita', ''], 1);
+    vazio('Data da colheita', 10); vazio('Lavoura / talhão', 5); vazio('Variedade', 5); vazio('Apanha', 5, 'Exemplo: 1ª apanha, baixeiro, meeiro, ponteiro');
+    vazio('Quantidade de bolas', 6);
+    const gr = vazio('Quantidade de grampos', 6);
+    poe([''], 0);
+    poe(['Resultado', ''], 1);
+    const kg = vazio('Peso total (kg)', 6, 'Preencha o peso em kg OU em arrobas'), ar = vazio('Peso total (arrobas)', 6, '1 arroba = 15 kg');
+    const nT = F.length + 1;
+    conta('Total em kg', 'IF(' + kg + '<>"",' + kg + ',IF(' + ar + '<>"",' + ar + '*15,""))', 7);
+    conta('Total em arrobas', 'IF(B' + nT + '="","",B' + nT + '/15)', 7);
+    conta('Peso por grampo (kg)', 'IF(OR(B' + nT + '="",' + gr + '="",' + gr + '=0),"",B' + nT + '/' + gr + ')', 7);
+    vazio('Classe / qualidade', 5);
+    const pr = vazio('Preço por arroba (R$)', 11);
+    conta('Valor da fornada (R$)', 'IF(OR(B' + (nT + 1) + '="",' + pr + '=""),"",B' + (nT + 1) + '*' + pr + ')', 8);
+    poe([''], 0);
+    poe(['Lenha', ''], 1);
+    const le = vazio('Lenha gasta (m³)', 6);
+    conta('Arrobas por m³ de lenha', 'IF(OR(B' + (nT + 1) + '="",' + le + '="",' + le + '=0),"",B' + (nT + 1) + '/' + le + ')', 7);
+    poe([''], 0);
+    poe(['Observações', ''], 1);
+    for (let i = 0; i < 4; i++) { const n = F.length + 1; F.push('<row r="' + n + '" ht="22" customHeight="1"><c r="A' + n + '" s="5"/><c r="B' + n + '" s="5"/><c r="C' + n + '" s="5"/></row>'); mescla.push('A' + n + ':C' + n); }
+    const fornada = folha(F, [30, 26, 46], false).replace('</sheetData>', '</sheetData><mergeCells count="' + mescla.length + '">' + mescla.map(m => '<mergeCell ref="' + m + '"/>').join('') + '</mergeCells><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/>')
+      .replace('<sheetViews>', '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews>');
     const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', O = 'http://schemas.openxmlformats.org/', RT = O + 'officeDocument/2006/relationships';
     return zip([
-      ['[Content_Types].xml', X + '<Types xmlns="' + O + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['[Content_Types].xml', X + '<Types xmlns="' + O + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
       ['_rels/.rels', X + '<Relationships xmlns="' + O + 'package/2006/relationships"><Relationship Id="rId1" Type="' + RT + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-      ['xl/workbook.xml', X + '<workbook xmlns="' + O + 'spreadsheetml/2006/main" xmlns:r="' + RT + '"><sheets><sheet name="Leituras" sheetId="1" r:id="rId1"/><sheet name="Resumo" sheetId="2" r:id="rId2"/></sheets></workbook>'],
-      ['xl/_rels/workbook.xml.rels', X + '<Relationships xmlns="' + O + 'package/2006/relationships"><Relationship Id="rId1" Type="' + RT + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + RT + '/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="' + RT + '/styles" Target="styles.xml"/></Relationships>'],
-      ['xl/styles.xml', X + '<styleSheet xmlns="' + O + 'spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E6F5"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>'.replace('<numFmts count="1">', '<numFmts count="2">').replace('</numFmts>', '<numFmt numFmtId="165" formatCode="0.0"/></numFmts>')],
+      ['xl/workbook.xml', X + '<workbook xmlns="' + O + 'spreadsheetml/2006/main" xmlns:r="' + RT + '"><sheets><sheet name="Fornada" sheetId="3" r:id="rId4"/><sheet name="Resumo" sheetId="2" r:id="rId2"/><sheet name="Leituras" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>'],
+      ['xl/_rels/workbook.xml.rels', X + '<Relationships xmlns="' + O + 'package/2006/relationships"><Relationship Id="rId1" Type="' + RT + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + RT + '/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId4" Type="' + RT + '/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId3" Type="' + RT + '/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/styles.xml', X + '<styleSheet xmlns="' + O + 'spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF0B3F8A"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF666666"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E6F5"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF7C2"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB8B8B8"/></left><right style="thin"><color rgb="FFB8B8B8"/></right><top style="thin"><color rgb="FFB8B8B8"/></top><bottom style="thin"><color rgb="FFB8B8B8"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="166" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="167" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="14" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf><xf numFmtId="167" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf></cellXfs></styleSheet>'.replace('<numFmts count="1">', '<numFmts count="4">').replace('</numFmts>', '<numFmt numFmtId="165" formatCode="0.0"/><numFmt numFmtId="166" formatCode="#,##0.0"/><numFmt numFmtId="167" formatCode="&quot;R$$&quot;\\ #,##0.00"/></numFmts>')],
       ['xl/worksheets/sheet1.xml', folha(L, [17, 16, 14, 13, 18, 10, 12, 11, 18, 15], true)],
-      ['xl/worksheets/sheet2.xml', folha(S, [22, 34], false)]
+      ['xl/worksheets/sheet2.xml', folha(S, [22, 34], false)],
+      ['xl/worksheets/sheet3.xml', fornada]
     ]);
   }
   const limpo = t => t.normalize('NFD').replace(/[^\w ]/g, '').trim().replace(/ +/g, '_');
@@ -1043,7 +1094,7 @@
     $('flap-fecha').disabled = !manualU || st.fc_fechado || (!falha && st.flap_valida && st.flap_pos <= 0);
     $('flap-mover').disabled = !manualU;
     $('flap-pos').disabled   = !manualU;
-    ['modo-temp', 'modo-umid', 'alarme'].forEach(id => $(id).disabled = !ok);
+    ['modo-temp', 'modo-umid', 'chuva', 'alarme'].forEach(id => $(id).disabled = !ok);
     // Sem cura e com a sirene tocando: o botão do alarme continua valendo, para silenciar
     if (semCura() && st.sirene && cliente.connected && controladorOnline()) $('alarme').disabled = false;
   }
@@ -1055,6 +1106,7 @@
   $('sp-mais').onclick    = () => enviar('setpoint', '+');
   $('modo-temp').onclick  = () => enviar('modo_temp', 'toggle');
   $('modo-umid').onclick  = () => enviar('modo_umid', 'toggle');
+  $('chuva').onclick      = () => enviar('chuva', 'toggle');
   $('alarme').onclick     = () => enviar('alarme', 'toggle');
   $('flap-abre').onclick  = () => enviar('flap', 'abre');
   $('flap-fecha').onclick = () => enviar('flap', 'fecha');
@@ -1204,14 +1256,14 @@
   // Alguém abriu o aplicativo durante o alarme: o controlador para de insistir em todos os celulares
   function avisosVisto_() {
     if (!st || !st.av_chave || !st.sirene || !cliente.connected) return;
-    vistoDe = st.motivo || 8;
+    vistoDe = st.motivo || 128;
     cliente.publish(PREFIXO + '/cmd/aviso', 'visto', { qos: 1 });
   }
 
   function avisosConfere() {
     if (!st.sirene) vistoDe = 0;
     // só conta quem abriu ou voltou agora: um aplicativo esquecido aberto não cala os outros celulares
-    else if (controladorOnline() && !document.hidden && Date.now() - abriuEm < 60000 && (st.motivo || 8) & ~vistoDe) avisosVisto_();
+    else if (controladorOnline() && !document.hidden && Date.now() - abriuEm < 60000 && (st.motivo || 128) & ~vistoDe) avisosVisto_();
     const b = $('btn-avisos'), pode = !!st.av_chave && (temPush || (ehIphone && !noIcone));
     b.hidden = !pode;
     if (!pode) return;
