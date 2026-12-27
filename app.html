@@ -571,7 +571,7 @@
       else desconectar();
     };
     if (document.hidden) timerFundo = setTimeout(larga, 30000);
-    else { abriuEm = Date.now(); chegou = true; conectar(); }
+    else { abriuEm = Date.now(); chegou = true; calado = vistoDe = 0; conectar(); }     // pode ser outro alarme: avisa de novo que viu
   });
 
   function receber(topico, msg, pacote) {
