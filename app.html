@@ -107,7 +107,13 @@
   .compacto .leitura.t { align-items: center; padding: 6px 4px; gap: 3px; }
   .leitura.t h2 { color: inherit; }
   .leitura.t svg { width: 42px; height: 42px; display: block; }
-  .leitura.t strong { font-size: .72rem; font-weight: 800; }
+  .leitura.t strong { font-size: .72rem; font-weight: 800; text-align: center; }
+  .leitura.t.botao { cursor: pointer; background: #12305A; border-color: #2A5C9A; }
+  .leitura.t small { font-size: .62rem; font-weight: 600; color: #BFD4EE; text-align: center; line-height: 1.1; }
+  .leitura.t small:empty { display: none; }
+  .leitura.t.parada { color: #fff; border-color: #FF5050; animation: parada 1s steps(1) infinite; }
+  .leitura.t.parada small { color: #fff; }
+  @keyframes parada { 0% { background: #D80000; } 50% { background: #5A0000; } }
   .leitura.t.ligada { border-left-color: var(--ok); color: var(--ok); }
   .leitura.t.girando .pas { animation: gira 1.6s linear infinite; }
   @keyframes gira { to { transform: rotate(360deg); } }
@@ -366,7 +372,7 @@
       <div class="valor"><span id="umid">--</span><small>%</small></div>
       <span class="faixa-u" id="umid-faixa"></span>
     </div>
-    <div class="painel leitura t" id="turbina" hidden>
+    <div class="painel leitura t" id="turbina" role="button" tabindex="0" hidden>
       <h2>Turbina</h2>
       <svg viewBox="-32 -32 64 64" fill="currentColor" aria-hidden="true">
         <circle r="30" fill="none" stroke="currentColor" stroke-width="2.6"/>
@@ -379,6 +385,7 @@
         <circle r="5.5" stroke="#0D1F3A" stroke-width="1.6"/>
       </svg>
       <strong id="turbina-txt">--</strong>
+      <small id="turbina-dica"></small>
     </div>
   </section>
 
@@ -605,7 +612,7 @@
   // Trava sozinho no fim do tempo, ao sair da página ou ao apagar a tela.
   const TEM_CADEADO = true;
   const TEMPO_LIVRE = 60000;
-  let livreAte = 0;
+  let livreAte = 0, depoisEm = 0;
   const liberado = () => !TEM_CADEADO || Date.now() < livreAte;
   $('cadeado').hidden = !TEM_CADEADO;
   document.body.classList.toggle('com-cadeado', TEM_CADEADO);
@@ -613,23 +620,29 @@
 
   // Sem cura, ou esperando a resposta na tela do controlador: nada pode ser comandado daqui
   const semCura = () => !!st && (st.cura === 0 || st.cura_espera === true);
+  // Sem cura, depois do "iniciar depois": só o flap e a turbina, na mão (programa V2.20 em diante)
+  const naMao = () => !!st && st.cura === 0 && !!st.livre;
+  const podeDepois = () => !!st && st.cura === 0 && st.livre === 0;
 
   function atualizarCadeado() {
     if (!TEM_CADEADO) return;
     const c = $('cadeado'), livre = liberado();
-    c.disabled = !(cliente.connected && controladorOnline() && st) || semCura();
+    c.disabled = !(cliente.connected && controladorOnline() && st) || (semCura() && !naMao() && !podeDepois());
     c.classList.toggle('livre', livre);
     c.setAttribute('aria-pressed', livre);
     $('cadeado-txt').innerHTML = livre
       ? 'Liberado: <span id="cadeado-seg">' + Math.ceil((livreAte - Date.now()) / 1000) + ' s</span>. Toque para travar'
-      : !semCura() ? 'Travado. Toque para liberar'
+      : !semCura() || naMao() ? 'Travado. Toque para liberar'
+      : podeDepois() ? 'Sem cura. Toque para usar flap e turbina'
       : st.cura_espera ? 'Responda na tela do controlador'
       : 'Inicie a cura no controlador';
   }
   function travar() { livreAte = 0; habilitar(); }
 
   $('cadeado').onclick = () => {
-    livreAte = liberado() ? 0 : Date.now() + TEMPO_LIVRE;
+    const pede = podeDepois();
+    livreAte = liberado() && !pede ? 0 : Date.now() + TEMPO_LIVRE;
+    if (pede) { depoisEm = Date.now(); enviar('depois', '1'); }
     habilitar();
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden) travar(); });
@@ -647,7 +660,8 @@
     if (!cliente.connected) { mostrarAviso('Sem conexão com o servidor. Aguarde a reconexão.', false); return; }
     if (!NUM) { mostrarAviso('Link inválido: abra pelo QR code do controlador.', false); return; }
     if (online === false) { mostrarAviso('O controlador está offline. O comando não será executado.', false); return; }
-    cliente.publish(PREFIXO + '/cmd/' + cmd, String(valor), { qos: 1 });
+    // A turbina vai sem repetição: um "ligar" que ficou preso na rede não pode chegar depois
+    cliente.publish(PREFIXO + '/cmd/' + cmd, String(valor), { qos: cmd === 'turbina' ? 0 : 1 });
   }
 
   function controladorOnline() {
@@ -703,8 +717,8 @@
   function sireneTexto() {
     let m = st.motivo || 0; if (st.temp === null) m &= ~2;
     const n = v => v === null || v === undefined ? '--' : v.toFixed(1).replace('.', ',');
-    $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 8 ? 'VERIFIQUE O FOGO' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
-    const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 8 ? 'A turbina está ligada há 15 minutos e a temperatura não subiu.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
+    $('sirene-tit').textContent = m & 2 ? 'TEMPERATURA ALTA: ' + n(st.temp) + ' °F' : m & 4 ? 'SENSOR DE TEMPERATURA SEM LEITURA' : m & 8 ? 'VERIFIQUE O FOGO' : m & 16 ? 'TURBINA DESLIGADA' : m & 1 ? 'FIM DA ETAPA' : 'ALARME TOCANDO';
+    const d = m & 2 ? 'Programada: ' + st.sp + ' °F' : m & 4 ? 'A turbina foi desligada. Confira o sensor.' : m & 8 ? 'A turbina está ligada há 15 minutos e a temperatura não subiu.' : m & 16 ? 'O operador desligou a turbina e não ligou de novo. Libere o cadeado e toque na turbina para ligar.' : m & 1 ? 'Confira o controlador.' : 'Confira o controlador.';
     $('sirene-txt').textContent = (st.estufa ? st.estufa + '. ' : '') + d + (!sireneTocando() || somLigado() ? '' : ' Toque na tela para ouvir.');
     $('sirene-calar').textContent = sireneTocando() ? 'SILENCIAR NESTE CELULAR' : 'ENTENDI';
   }
@@ -741,8 +755,8 @@
     // Cura em andamento (só programas novos enviam)
     $('etapa-faixa').textContent = st.cura === undefined ? st.etapa_faixa
       : st.cura ? 'Cura N° ' + st.cura + ': ' + st.cura_nome
-      : 'Sem cura. Turbina desligada';
-    if (semCura()) livreAte = 0;
+      : naMao() ? 'Sem cura. Flap e turbina na mão' : 'Sem cura em andamento';
+    if (semCura() && !naMao() && Date.now() - depoisEm > 8000) livreAte = 0;
     if (st.cura !== undefined) $('sp-titulo').textContent = 'Temp. Programada (' + st.etapa_faixa + ')';
     $('temp').textContent = st.temp === null ? '--' : st.temp.toFixed(1);
     $('umid').textContent = st.umid === null ? '--' : st.umid.toFixed(1);
@@ -767,7 +781,9 @@
     if (temT) {
       const lig = st.reles[3] === '1';
       $('turbina').classList.toggle('ligada', lig);
-      $('turbina-txt').textContent = lig ? 'LIGADA' : 'DESLIGADA';
+      const parada = !!st.turb_op && !!st.cura;
+      $('turbina').classList.toggle('parada', parada);
+      $('turbina-txt').textContent = parada && lig ? 'DESLIGANDO' : lig ? 'LIGADA' : 'DESLIGADA';
     }
 
     rampaBase = Date.now(); mostrarRampa();
@@ -790,7 +806,7 @@
     al.textContent = st.sirene ? 'ALARME TOCANDO' : (st.alarme ? 'ALARME ON' : 'ALARME OFF');
     al.className = 'modo ' + (st.alarme ? 'alarme-on' : 'alarme-off') + (st.sirene ? ' tocando' : '');
     const mot = st.sirene ? st.motivo || 0 : 0;
-    $('alarme-tit').textContent = mot & 2 ? 'Temperatura alta' : mot & 4 ? 'Sensor sem leitura' : mot & 8 ? 'Verifique o fogo' : mot & 1 ? 'Fim da etapa' : 'Alarme de temperatura';
+    $('alarme-tit').textContent = mot & 2 ? 'Temperatura alta' : mot & 4 ? 'Sensor sem leitura' : mot & 8 ? 'Verifique o fogo' : mot & 16 ? 'Turbina desligada' : mot & 1 ? 'Fim da etapa' : 'Alarme de temperatura';
     $('alarme-tit').classList.toggle('motivo', mot > 0);
 
     const ft = $('flap-txt');
@@ -1083,22 +1099,43 @@
   function habilitar() {
     atualizarCadeado();
     const ok = cliente.connected && controladorOnline() && st && liberado() && !semCura();
-    const manualU = ok && !st.auto_umid;
+    const mao = cliente.connected && controladorOnline() && liberado() && naMao();
+    const manualU = (ok && !st.auto_umid) || mao;
     const manualT = ok && !st.auto_temp;
     $('etapa-ant').disabled  = !ok || st.etapa <= 0;
     $('etapa-prox').disabled = !ok || st.etapa >= st.num_etapas - 1;
     $('sp-menos').disabled = !manualT || st.sp <= st.sp_min;
     $('sp-mais').disabled  = !manualT || st.sp >= st.sp_max;
-    const falha = ok && st.flap_falha !== 0;
+    const falha = (ok || mao) && st.flap_falha !== 0;
     $('flap-abre').disabled  = !manualU || st.fc_aberto  || (!falha && st.flap_valida && st.flap_pos >= 100);
     $('flap-fecha').disabled = !manualU || st.fc_fechado || (!falha && st.flap_valida && st.flap_pos <= 0);
     $('flap-mover').disabled = !manualU;
     $('flap-pos').disabled   = !manualU;
+    const tb = turbinaPode();
+    $('turbina').classList.toggle('botao', tb && !st.turb_op);
+    $('turbina').setAttribute('aria-disabled', !tb);
+    const lg = st && typeof st.reles === 'string' && st.reles[3] === '1';
+    $('turbina-dica').textContent = !st || st.livre === undefined ? '' : st.turb_op && st.cura ? (tb ? 'toque para ligar' : 'libere e toque para ligar')
+      : !tb ? '' : lg ? 'toque para desligar' : naMao() ? 'toque para ligar' : 'pode ligar sozinha';
     ['modo-temp', 'modo-umid', 'chuva', 'alarme'].forEach(id => $(id).disabled = !ok);
     // Sem cura e com a sirene tocando: o botão do alarme continua valendo, para silenciar
     if (semCura() && st.sirene && cliente.connected && controladorOnline()) $('alarme').disabled = false;
   }
 
+  // Turbina: com cura, desligar PARA até alguém tocar de novo; sem cura, liga e desliga na mão
+  const turbinaPode = () => cliente.connected && controladorOnline() && !!st && st.livre !== undefined && liberado() && (!semCura() || naMao());
+  let turbToque = 0;
+  $('turbina').onclick = () => {
+    if (!st || st.livre === undefined || (semCura() && !naMao())) return;
+    if (!turbinaPode()) { enviar('turbina', ''); return; }           // só mostra o motivo: travado, offline...
+    if (Date.now() - turbToque < 2000) return;                      // toque dobrado não desfaz o primeiro
+    turbToque = Date.now();
+    const lig = st.reles[3] === '1', liga = st.cura ? !!st.turb_op : !lig;
+    enviar('turbina', liga ? 'on,' + st.turb_seq : 'off');
+    clearTimeout(turbTimer);
+    turbTimer = setTimeout(() => { const l = st.reles[3] === '1'; if (!liga && l) mostrarAviso('A turbina ainda NÃO desligou. Confira antes de abrir a fornalha.', false); }, 5000);
+  };
+  let turbTimer = null;
   // Botões
   $('etapa-ant').onclick  = () => enviar('etapa', 'ant');
   $('etapa-prox').onclick = () => enviar('etapa', 'prox');
