@@ -269,6 +269,8 @@
   /* Senha de acesso */
   header h1.troca { cursor: pointer; }
   header h1.troca span::after { content: ' \25BE  trocar'; color: #00CCFF; }
+  #turbina.conta #turbina-dica { white-space: pre-line; }
+  #turbina.conta #turbina-dica::first-line { font-size: 1.15rem; font-weight: 800; }
   .troca-item { display: block; width: 100%; min-height: 56px; margin-bottom: 10px; padding: 8px 14px; text-align: left; border-radius: 12px; border: 2px solid var(--borda); background: #0A1628; color: var(--texto); font: 700 1.02rem 'Montserrat', sans-serif; }
   .troca-item small { display: block; font-weight: 500; font-size: .76rem; color: var(--suave); }
   .troca-item.atual { border-color: var(--ok); }
@@ -460,7 +462,7 @@
 
 <div class="entrar" id="troca-cx" role="dialog" aria-label="Escolher a estufa">
   <form id="troca-form">
-    <h2>Escolher a estufa</h2>
+    <h2 id="troca-tit">Escolher a estufa</h2>
     <p id="troca-msg"></p>
     <div id="troca-lista"></div>
     <button type="submit" class="acao">VOLTAR</button>
@@ -559,12 +561,15 @@
   const trocaVe = () => { $('titulo').classList.toggle('troca', podeTrocar()); if (podeTrocar() && !$('num').textContent) $('num').textContent = 'Estufa'; };
   function trocaMostra() {
     const lista = !admin ? minhas() : Object.keys(frota).map(Number).sort((a, b) => a - b).map(n => ({ n, nome: (frota[n].st && frota[n].st.estufa) || guardado('estufa_n' + n) || 'Sem nome' }));
+    $('troca-tit').textContent = admin ? 'Escolher o controlador' : 'Escolher a estufa';
     $('troca-msg').textContent = !admin ? 'Estufas com a senha guardada neste celular.' : lista.length ? 'Administrador: todos os controladores.' : 'Procurando os controladores…';
     $('troca-lista').innerHTML = '';
     for (const x of lista) {
       const b = document.createElement('button'), d = document.createElement('small'), f = frota[x.n];
-      b.type = 'button'; b.className = 'troca-item' + (x.n === NUM ? ' atual' : ''); b.textContent = x.nome;
-      d.textContent = (f && f.st && f.st.serie || serieDe(x.n)) + (x.n === NUM ? ' · aberta agora' : '');
+      b.type = 'button'; b.className = 'troca-item' + (x.n === NUM ? ' atual' : '');
+      const serie = f && f.st && f.st.serie || serieDe(x.n);
+      b.textContent = admin ? 'Controlador ' + x.n + ' · ' + serie : x.nome;
+      d.textContent = (admin ? x.nome : serie) + (x.n === NUM ? ' · ' + (admin ? 'aberto' : 'aberta') + ' agora' : '');
       if (admin && f) {
         const o = document.createElement('b'), c = f.st || {};
         o.textContent = f.online ? 'ONLINE' : 'OFFLINE'; o.className = f.online ? '' : 'off';
@@ -892,7 +897,7 @@
     if ($('fw-txt')) $('fw-txt').textContent = st.fw;
     if ($('atu-txt') && st.atu) $('atu-txt').textContent = 'Atualização: ' + st.atu;
 
-    rampaBase = Date.now(); mostrarRampa();
+    rampaBase = turbBase = Date.now(); mostrarRampa();
 
     const mt = $('modo-temp');
     mt.textContent = st.auto_temp ? 'AUTO TEMP' : 'MANUAL TEMP';
@@ -961,7 +966,7 @@
   }
   function histErro(txt, denovo) {
     clearTimeout(histTimer); histPedido = null;
-    corpo('<div class="hist-msg">' + esc(txt) + '<br><button class="acao" id="hist-denovo">TENTAR DE NOVO</button></div>');
+    corpo('<div class="hist-msg">' + esc(txt) + '<br><button class="acao" id="hist-denovo">TENTAR DE NOVO</button></div>' + histRodape());
     $('hist-denovo').onclick = denovo;
   }
   function histLista() {
@@ -970,8 +975,8 @@
     corpo('<div class="hist-msg">Buscando no controlador…</div>');
     histPede('l', t => histErro(t, histLista));
   }
-  const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa <span id="fw-txt">' + esc(st.fw) + '</span>' +
-    (st.atu && admin ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') +
+  const histRodape = () => '<p class="hist-msg" style="padding:8px">' + (!st || !st.serie ? '' : esc(st.serie) + ' · programa <span id="fw-txt">' + esc(st.fw) + '</span>') +
+    (st && st.atu && admin ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') +
     '<button class="linkinho" id="adm-modo">' + (admin ? 'Sair do modo administrador' : 'Administrador') + '</button></p>';
   // O controlador não procura sozinho: só atualiza com este comando, e nunca com cura em andamento
   document.addEventListener('click', e => {
@@ -1234,12 +1239,22 @@
     $('turbina').classList.toggle('botao', tb && !st.turb_op);
     $('turbina').setAttribute('aria-disabled', !tb);
     const lg = st && typeof st.reles === 'string' && st.reles[3] === '1';
-    $('turbina-dica').textContent = !st || st.livre === undefined ? '' : st.turb_op && st.cura ? (tb ? 'toque para ligar' : 'libere e toque para ligar')
+    $('turbina').classList.toggle('conta', !!turbHa() && !!st.cura);
+    $('turbina-dica').textContent = !st || st.livre === undefined ? '' : st.turb_op && st.cura ? turbHa() + (tb ? 'toque para ligar' : 'libere e toque para ligar')
       : !tb ? '' : lg ? 'toque para desligar' : naMao() ? 'toque para ligar' : 'pode ligar sozinha';
     ['modo-temp', 'modo-umid', 'chuva', 'alarme'].forEach(id => $(id).disabled = !ok);
     // Sem cura e com a sirene tocando: o botão do alarme continua valendo, para silenciar
     if (semCura() && st.sirene && cliente.connected && controladorOnline()) $('alarme').disabled = false;
   }
+
+  // Há quanto tempo o operador parou a turbina (o controlador manda os segundos; aqui segue contando)
+  let turbBase = 0;
+  const turbHa = () => {
+    if (!st || !(st.turb_s >= 0) || !controladorOnline()) return '';
+    const s = st.turb_s + Math.max(0, Math.floor((Date.now() - turbBase) / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + '\n';
+  };
+  setInterval(() => { if (st && st.turb_s >= 0 && !document.hidden) habilitar(); }, 1000);
 
   // Turbina: com cura, desligar PARA até alguém tocar de novo; sem cura, liga e desliga na mão
   const turbinaPode = () => cliente.connected && controladorOnline() && !!st && st.livre !== undefined && liberado() && (!semCura() || naMao());
