@@ -272,6 +272,8 @@
   .troca-item { display: block; width: 100%; min-height: 56px; margin-bottom: 10px; padding: 8px 14px; text-align: left; border-radius: 12px; border: 2px solid var(--borda); background: #0A1628; color: var(--texto); font: 700 1.02rem 'Montserrat', sans-serif; }
   .troca-item small { display: block; font-weight: 500; font-size: .76rem; color: var(--suave); }
   .troca-item.atual { border-color: var(--ok); }
+  .troca-item small b { color: var(--ok); } .troca-item small b.off { color: var(--alerta); }
+  .linkinho { display: block; margin: 14px auto 0; padding: 10px; background: none; border: 0; color: var(--suave); font: 500 .8rem 'Montserrat', sans-serif; text-decoration: underline; cursor: pointer; }
   .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
   .entrar.mostrar { display: block; }
   .entrar form { max-width: 360px; margin: 0 auto; background: var(--painel); border: 2px solid var(--borda); border-radius: 16px; padding: 20px; }
@@ -459,7 +461,7 @@
 <div class="entrar" id="troca-cx" role="dialog" aria-label="Escolher a estufa">
   <form id="troca-form">
     <h2>Escolher a estufa</h2>
-    <p>Estufas com a senha guardada neste celular.</p>
+    <p id="troca-msg"></p>
     <div id="troca-lista"></div>
     <button type="submit" class="acao">VOLTAR</button>
   </form>
@@ -467,12 +469,13 @@
 
 <div class="entrar" id="entrar">
   <form id="entrar-form">
-    <h2>Controlador de Cura</h2>
-    <p>Digite a senha de acesso. Só precisa uma vez neste celular.</p>
+    <h2 id="entrar-tit">Controlador de Cura</h2>
+    <p id="entrar-msg">Digite a senha de acesso. Só precisa uma vez neste celular.</p>
     <input type="password" id="senha" aria-label="Senha de acesso" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label><input type="checkbox" id="ver-senha"> Mostrar senha</label>
     <div class="erro" id="entrar-erro" role="alert"></div>
     <button type="submit" class="acao">ENTRAR</button>
+    <button type="button" class="linkinho" id="entrar-modo">Sou o administrador</button>
   </form>
 </div>
 
@@ -495,7 +498,11 @@
   const nParam = new URLSearchParams(location.search).get('n');
   const NUM = nParam === null ? 1 : (/^[1-9]\d{0,3}$/.test(nParam) ? Number(nParam) : 0);
   const PREFIXO = NUM === 1 ? 'controlador' : 'controlador' + NUM;
-  const USUARIO = 'cel' + NUM;
+  // Dois acessos: OPERAÇÃO (cel1, cel2...: cada senha só abre a sua estufa) e ADMINISTRADOR (admin: abre todas).
+  // Quem separa de verdade é o servidor (regras de acesso na EMQX); aqui só muda o que aparece.
+  const ADM = 'senha_admin';
+  const admin = (() => { try { return !!localStorage.getItem(ADM); } catch (e) { return false; } })();
+  const USUARIO = admin ? 'admin' : 'cel' + NUM;
   const CHAVE = 'senha_' + USUARIO;
 
   const $ = id => document.getElementById(id);
@@ -532,36 +539,57 @@
   const lerSenha = () => { try { return localStorage.getItem(CHAVE) || senhaMem; } catch (e) { return senhaMem; } };
   const guardarSenha = v => { senhaMem = v; try { v ? localStorage.setItem(CHAVE, v) : localStorage.removeItem(CHAVE); } catch (e) {} };
 
-  // Quem cuida de mais de uma estufa troca pelo nome, no alto. Com uma só, nada disso aparece
+  // Trocar de estufa pelo nome, no alto. Operação: só aparece se este celular tem a senha de mais de uma.
+  // Administrador: lista todos os controladores que já falaram com o servidor
+  const guardado = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const serieDe = n => MODELO + '-' + String(n).padStart(4, '0');
   const minhas = () => {
     const v = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const m = /^senha_cel([1-9]\d{0,3})$/.exec(localStorage.key(i));
-        if (m) v.push({ n: +m[1], nome: localStorage.getItem('estufa_n' + m[1]) || 'Controlador ' + MODELO + '-' + m[1].padStart(4, '0') });
+        if (m) v.push({ n: +m[1], nome: guardado('estufa_n' + m[1]) || 'Controlador ' + serieDe(m[1]) });
       }
     } catch (e) {}
     return v.sort((a, b) => a.n - b.n);
   };
-  const podeTrocar = () => minhas().some(x => x.n !== NUM);
+  const frota = {};                                          // administrador: número -> { online, st }
+  const TODOS = ['+/status', '+/online'];
+  const podeTrocar = () => admin || minhas().some(x => x.n !== NUM);
   const trocaVe = () => { $('titulo').classList.toggle('troca', podeTrocar()); if (podeTrocar() && !$('num').textContent) $('num').textContent = 'Estufa'; };
-  $('titulo').onclick = () => {
-    if (!podeTrocar()) return;
+  function trocaMostra() {
+    const lista = !admin ? minhas() : Object.keys(frota).map(Number).sort((a, b) => a - b).map(n => ({ n, nome: (frota[n].st && frota[n].st.estufa) || guardado('estufa_n' + n) || 'Sem nome' }));
+    $('troca-msg').textContent = !admin ? 'Estufas com a senha guardada neste celular.' : lista.length ? 'Administrador: todos os controladores.' : 'Procurando os controladores…';
     $('troca-lista').innerHTML = '';
-    for (const x of minhas()) {
-      const b = document.createElement('button'), d = document.createElement('small');
+    for (const x of lista) {
+      const b = document.createElement('button'), d = document.createElement('small'), f = frota[x.n];
       b.type = 'button'; b.className = 'troca-item' + (x.n === NUM ? ' atual' : ''); b.textContent = x.nome;
-      d.textContent = MODELO + '-' + String(x.n).padStart(4, '0') + (x.n === NUM ? ' · aberta agora' : '');
+      d.textContent = (f && f.st && f.st.serie || serieDe(x.n)) + (x.n === NUM ? ' · aberta agora' : '');
+      if (admin && f) {
+        const o = document.createElement('b'), c = f.st || {};
+        o.textContent = f.online ? 'ONLINE' : 'OFFLINE'; o.className = f.online ? '' : 'off';
+        d.append(' · ', o, (c.desligado ? ' · desligado na tela' : c.cura ? ' · cura N° ' + c.cura : ' · sem cura') + (c.fw ? ' · ' + c.fw : ''));
+      }
       b.appendChild(d);
-      b.onclick = () => { if (x.n === NUM) $('troca-cx').classList.remove('mostrar'); else location.href = 'app.html?n=' + x.n; };
+      b.onclick = () => { if (x.n === NUM) trocaFecha(); else location.href = 'app.html?n=' + x.n; };
       $('troca-lista').appendChild(b);
     }
+  }
+  // Só acompanha os outros com a lista aberta, para não gastar a cota do servidor
+  function trocaFecha() {
+    $('troca-cx').classList.remove('mostrar');
+    if (admin && cliente.connected) cliente.unsubscribe(TODOS);
+  }
+  $('titulo').onclick = () => {
+    if (!podeTrocar()) return;
+    trocaMostra();
     $('troca-cx').classList.add('mostrar');
+    if (admin && cliente.connected) cliente.subscribe(TODOS, { qos: 0 });
   };
-  $('troca-form').onsubmit = e => { e.preventDefault(); $('troca-cx').classList.remove('mostrar'); };
+  $('troca-form').onsubmit = e => { e.preventDefault(); trocaFecha(); };
 
   const MEU_ID = Math.random().toString(36).slice(2, 10).padEnd(8, '0');   // só este celular recebe o que pediu
-  const PARADO = { connected: false, publish() {}, end() {} };
+  const PARADO = { connected: false, publish() {}, subscribe() {}, unsubscribe() {}, end() {} };
   let cliente = PARADO;
 
   function conectar() {
@@ -588,6 +616,7 @@
       // 4 = usuário ou senha errados, 5 = não autorizado
       if (c === cliente && [4, 5, 134, 135].includes(e && e.code)) {
         desconectar(); guardarSenha('');
+        if (admin) { try { sessionStorage.setItem('adm_recusou', '1'); } catch (x) {} location.reload(); return; }      // volta para o acesso de operação
         pedirSenha('Senha recusada. Confira e digite de novo.');
       }
     });
@@ -600,20 +629,40 @@
     atualizarConexao();
   }
 
-  function pedirSenha(erro) {
+  let pedeAdm = false;                                       // o quadro está pedindo a senha do administrador
+  function pedirSenha(erro, adm) {
+    pedeAdm = !!adm;
+    $('entrar-tit').textContent = pedeAdm ? 'Administrador' : 'Controlador de Cura';
+    $('entrar-msg').textContent = pedeAdm ? 'Senha do administrador: abre todos os controladores. Use só no seu celular.' : 'Digite a senha de acesso. Só precisa uma vez neste celular.';
+    $('entrar-modo').textContent = pedeAdm ? 'Voltar' : 'Sou o administrador';
     $('entrar-erro').textContent = erro;
     $('senha').value = '';
     $('entrar').classList.add('mostrar');
   }
+  $('entrar-modo').onclick = () => {
+    if (!pedeAdm) { pedirSenha('', true); return; }
+    if (lerSenha()) { pedeAdm = false; $('senha').value = ''; $('entrar').classList.remove('mostrar'); } else pedirSenha('');
+  };
   $('entrar-form').onsubmit = ev => {
     ev.preventDefault();
     const v = $('senha').value.trim();
     if (!v) return;
-    guardarSenha(v);
     $('entrar-erro').textContent = 'Conectando…';
+    $('senha').value = '';
+    if (pedeAdm) {
+      try { localStorage.setItem(ADM, v); } catch (e) { $('entrar-erro').textContent = 'Este navegador não deixa guardar a senha.'; return; }
+      location.reload();
+      return;
+    }
+    guardarSenha(v);
     if (cliente !== PARADO) desconectar();
     conectar();
   };
+  function admSai() {
+    if (!confirm('Sair do modo administrador neste celular?')) return;
+    try { localStorage.removeItem(ADM); } catch (e) {}
+    location.reload();
+  }
   $('ver-senha').onchange = () => { $('senha').type = $('ver-senha').checked ? 'text' : 'password'; };
 
   // Página em segundo plano por 30 s: desconecta, para não gastar a cota do servidor.
@@ -632,6 +681,14 @@
 
   function receber(topico, msg, pacote) {
     const txt = msg.toString();
+    if (admin) {
+      const m = /^controlador([1-9]\d{0,3})?\/(status|online)$/.exec(topico);
+      if (m) {
+        const f = frota[+(m[1] || 1)] = frota[+(m[1] || 1)] || { online: false, st: null };
+        if (m[2] === 'online') f.online = txt === '1'; else { try { f.st = JSON.parse(txt); if (!pacote.retain) f.online = true; } catch (e) {} }
+        if ($('troca-cx').classList.contains('mostrar')) trocaMostra();
+      }
+    }
     if (topico.startsWith(PREFIXO + '/hist/')) { histRecebe(topico.slice(PREFIXO.length + 6).split('/'), msg); return; }
     if (topico === PREFIXO + '/status') {
       // Só status ao vivo conta como "online"; o retido é a última leitura guardada no servidor
@@ -914,9 +971,11 @@
     histPede('l', t => histErro(t, histLista));
   }
   const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa <span id="fw-txt">' + esc(st.fw) + '</span>' +
-    (st.atu ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') + '</p>';
+    (st.atu && admin ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') +
+    '<button class="linkinho" id="adm-modo">' + (admin ? 'Sair do modo administrador' : 'Administrador') + '</button></p>';
   // O controlador não procura sozinho: só atualiza com este comando, e nunca com cura em andamento
   document.addEventListener('click', e => {
+    if (e.target.id === 'adm-modo') { if (admin) admSai(); else pedirSenha('', true); return; }
     if (e.target.id !== 'atu-ver') return;
     if (!cliente.connected || !controladorOnline()) { mostrarAviso('O controlador está offline agora.', false); return; }
     if (st && st.cura) { mostrarAviso('Há uma cura em andamento. Só dá para atualizar depois de finalizar.', false); return; }
@@ -1547,6 +1606,7 @@
   if (noIcone) guarda.poe('instalado', '1');
   if (guiaPrecisa()) { guarda.le('instalado') ? guiaJaTem() : guiaInicio(); }
   else if (NUM) { conectar(); avisosSonoVe(); trocaVe(); }
+  try { if (sessionStorage.getItem('adm_recusou')) { sessionStorage.removeItem('adm_recusou'); pedirSenha('Senha do administrador recusada.', true); } } catch (e) {}
 </script>
 </body>
 </html>
