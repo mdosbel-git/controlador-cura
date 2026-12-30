@@ -832,6 +832,7 @@
       $('turbina-txt').textContent = parada && lig ? 'DESLIGANDO' : lig ? 'LIGADA' : 'DESLIGADA';
     }
 
+    if ($('fw-txt')) $('fw-txt').textContent = st.fw;
     if ($('atu-txt') && st.atu) $('atu-txt').textContent = 'Atualização: ' + st.atu;
 
     rampaBase = Date.now(); mostrarRampa();
@@ -912,7 +913,7 @@
     corpo('<div class="hist-msg">Buscando no controlador…</div>');
     histPede('l', t => histErro(t, histLista));
   }
-  const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa ' + esc(st.fw) +
+  const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa <span id="fw-txt">' + esc(st.fw) + '</span>' +
     (st.atu ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') + '</p>';
   // O controlador não procura sozinho: só atualiza com este comando, e nunca com cura em andamento
   document.addEventListener('click', e => {
