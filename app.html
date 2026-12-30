@@ -913,13 +913,15 @@
     histPede('l', t => histErro(t, histLista));
   }
   const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa ' + esc(st.fw) +
-    (st.atu ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">VERIFICAR ATUALIZAÇÃO</button>' : '') + '</p>';
-  // Só pede para conferir: o controlador é que decide, e só atualiza com a estufa parada
+    (st.atu ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">ATUALIZAR PROGRAMA</button>' : '') + '</p>';
+  // O controlador não procura sozinho: só atualiza com este comando, e nunca com cura em andamento
   document.addEventListener('click', e => {
     if (e.target.id !== 'atu-ver') return;
     if (!cliente.connected || !controladorOnline()) { mostrarAviso('O controlador está offline agora.', false); return; }
+    if (st && st.cura) { mostrarAviso('Há uma cura em andamento. Só dá para atualizar depois de finalizar.', false); return; }
+    if (!confirm('Procurar e instalar a versão nova do programa agora?\n\nLeva uns 2 minutos e o controlador reinicia. Avise quem está na estufa para não desligar.')) return;
     cliente.publish(PREFIXO + '/cmd/atualiza', '1', { qos: 0 });
-    mostrarAviso('Verificando. Pode levar meio minuto.', true);
+    mostrarAviso('Comando enviado. Acompanhe a situação aqui.', true);
   });
   function histMostraLista() {
     if (!histCuras.length) { corpo('<div class="hist-msg">Nenhuma cura registrada ainda.</div>' + histRodape()); return; }
