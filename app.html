@@ -267,6 +267,11 @@
   .sirene span { display: block; font-size: .92rem; margin: 3px 0 10px; font-weight: 600; }
   .sirene button { width: 100%; max-width: 400px; min-height: 54px; border: 0; border-radius: 12px; background: #fff; color: #7A0C12; font: 800 1rem 'Montserrat', sans-serif; cursor: pointer; }
   /* Senha de acesso */
+  header h1.troca { cursor: pointer; }
+  header h1.troca span::after { content: ' \25BE  trocar'; color: #00CCFF; }
+  .troca-item { display: block; width: 100%; min-height: 56px; margin-bottom: 10px; padding: 8px 14px; text-align: left; border-radius: 12px; border: 2px solid var(--borda); background: #0A1628; color: var(--texto); font: 700 1.02rem 'Montserrat', sans-serif; }
+  .troca-item small { display: block; font-weight: 500; font-size: .76rem; color: var(--suave); }
+  .troca-item.atual { border-color: var(--ok); }
   .entrar { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(2, 6, 15, .92); padding: 14vh 16px 16px; overflow-y: auto; }
   .entrar.mostrar { display: block; }
   .entrar form { max-width: 360px; margin: 0 auto; background: var(--painel); border: 2px solid var(--borda); border-radius: 16px; padding: 20px; }
@@ -332,7 +337,7 @@
 <body>
 <div class="app">
   <header>
-    <h1>Controlador de Cura EDC-26<span id="num"></span></h1>
+    <h1 id="titulo">Controlador de Cura EDC-26<span id="num"></span></h1>
     <div class="conexao"><span id="txt-conexao">Conectando…</span><span class="ponto" id="ponto"></span></div>
   </header>
 
@@ -451,6 +456,15 @@
 
 <div class="guia" id="guia" role="dialog" aria-label="Colocar o ícone no celular"><div id="guia-corpo"></div></div>
 
+<div class="entrar" id="troca-cx" role="dialog" aria-label="Escolher a estufa">
+  <form id="troca-form">
+    <h2>Escolher a estufa</h2>
+    <p>Estufas com a senha guardada neste celular.</p>
+    <div id="troca-lista"></div>
+    <button type="submit" class="acao">VOLTAR</button>
+  </form>
+</div>
+
 <div class="entrar" id="entrar">
   <form id="entrar-form">
     <h2>Controlador de Cura</h2>
@@ -517,6 +531,34 @@
   let senhaMem = '';
   const lerSenha = () => { try { return localStorage.getItem(CHAVE) || senhaMem; } catch (e) { return senhaMem; } };
   const guardarSenha = v => { senhaMem = v; try { v ? localStorage.setItem(CHAVE, v) : localStorage.removeItem(CHAVE); } catch (e) {} };
+
+  // Quem cuida de mais de uma estufa troca pelo nome, no alto. Com uma só, nada disso aparece
+  const minhas = () => {
+    const v = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const m = /^senha_cel([1-9]\d{0,3})$/.exec(localStorage.key(i));
+        if (m) v.push({ n: +m[1], nome: localStorage.getItem('estufa_n' + m[1]) || 'Controlador ' + MODELO + '-' + m[1].padStart(4, '0') });
+      }
+    } catch (e) {}
+    return v.sort((a, b) => a.n - b.n);
+  };
+  const podeTrocar = () => minhas().some(x => x.n !== NUM);
+  const trocaVe = () => { $('titulo').classList.toggle('troca', podeTrocar()); if (podeTrocar() && !$('num').textContent) $('num').textContent = 'Estufa'; };
+  $('titulo').onclick = () => {
+    if (!podeTrocar()) return;
+    $('troca-lista').innerHTML = '';
+    for (const x of minhas()) {
+      const b = document.createElement('button'), d = document.createElement('small');
+      b.type = 'button'; b.className = 'troca-item' + (x.n === NUM ? ' atual' : ''); b.textContent = x.nome;
+      d.textContent = MODELO + '-' + String(x.n).padStart(4, '0') + (x.n === NUM ? ' · aberta agora' : '');
+      b.appendChild(d);
+      b.onclick = () => { if (x.n === NUM) $('troca-cx').classList.remove('mostrar'); else location.href = 'app.html?n=' + x.n; };
+      $('troca-lista').appendChild(b);
+    }
+    $('troca-cx').classList.add('mostrar');
+  };
+  $('troca-form').onsubmit = e => { e.preventDefault(); $('troca-cx').classList.remove('mostrar'); };
 
   const MEU_ID = Math.random().toString(36).slice(2, 10).padEnd(8, '0');   // só este celular recebe o que pediu
   const PARADO = { connected: false, publish() {}, end() {} };
@@ -622,7 +664,7 @@
   const semCura = () => !!st && (st.cura === 0 || st.cura_espera === true);
   // Sem cura, depois do "iniciar depois": só o flap e a turbina, na mão (programa V2.20 em diante)
   const naMao = () => !!st && st.cura === 0 && !!st.livre;
-  const podeDepois = () => !!st && st.cura === 0 && st.livre === 0;
+  const podeDepois = () => !!st && st.cura === 0 && st.livre === 0 && !st.desligado;
 
   function atualizarCadeado() {
     if (!TEM_CADEADO) return;
@@ -633,6 +675,7 @@
     $('cadeado-txt').innerHTML = livre
       ? 'Liberado: <span id="cadeado-seg">' + Math.ceil((livreAte - Date.now()) / 1000) + ' s</span>. Toque para travar'
       : !semCura() || naMao() ? 'Travado. Toque para liberar'
+      : st && st.desligado ? 'Desligado. Ligue no controlador'
       : podeDepois() ? 'Sem cura. Toque para usar flap e turbina'
       : st.cura_espera ? 'Responda na tela do controlador'
       : 'Inicie a cura no controlador';
@@ -766,11 +809,14 @@
     const f = typeof st.falhas === 'string' ? st.falhas : '000', fs = [];
     if (f[0] === '1') fs.push('Sensor de temperatura sem leitura.' + (st.cura ? ' Turbina desligada por segurança.' : ''));
     if (f[1] === '1') fs.push('Sensor de umidade sem leitura.');
+    if (st.desligado) fs.unshift('CONTROLADOR DESLIGADO na tela dele. Turbina, flap e alarme parados. Só liga por lá.');
     if (f[2] === '1') fs.push('Placa de relés sem resposta.');
     if ($('faixa-falha').textContent !== fs.join(' ')) $('faixa-falha').textContent = fs.join(' ');
     $('faixa-falha').classList.toggle('mostrar', fs.length > 0);
 
     $('num').textContent = st.estufa || '';
+    if (st.estufa) { try { if (localStorage.getItem('estufa_n' + NUM) !== st.estufa) localStorage.setItem('estufa_n' + NUM, st.estufa); } catch (e) {} }
+    trocaVe();
     // Cura não baixada que está para sair da lista
     $('btn-hist').classList.toggle('aviso-h', st.hist_aviso > 0);
 
@@ -785,6 +831,8 @@
       $('turbina').classList.toggle('parada', parada);
       $('turbina-txt').textContent = parada && lig ? 'DESLIGANDO' : lig ? 'LIGADA' : 'DESLIGADA';
     }
+
+    if ($('atu-txt') && st.atu) $('atu-txt').textContent = 'Atualização: ' + st.atu;
 
     rampaBase = Date.now(); mostrarRampa();
 
@@ -864,8 +912,17 @@
     corpo('<div class="hist-msg">Buscando no controlador…</div>');
     histPede('l', t => histErro(t, histLista));
   }
+  const histRodape = () => !st || !st.serie ? '' : '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa ' + esc(st.fw) +
+    (st.atu ? '<br><span id="atu-txt">Atualização: ' + esc(st.atu) + '</span><br><button class="acao" id="atu-ver" style="margin-top:8px">VERIFICAR ATUALIZAÇÃO</button>' : '') + '</p>';
+  // Só pede para conferir: o controlador é que decide, e só atualiza com a estufa parada
+  document.addEventListener('click', e => {
+    if (e.target.id !== 'atu-ver') return;
+    if (!cliente.connected || !controladorOnline()) { mostrarAviso('O controlador está offline agora.', false); return; }
+    cliente.publish(PREFIXO + '/cmd/atualiza', '1', { qos: 0 });
+    mostrarAviso('Verificando. Pode levar meio minuto.', true);
+  });
   function histMostraLista() {
-    if (!histCuras.length) { corpo('<div class="hist-msg">Nenhuma cura registrada ainda.</div>'); return; }
+    if (!histCuras.length) { corpo('<div class="hist-msg">Nenhuma cura registrada ainda.</div>' + histRodape()); return; }
     let h = '';
     if (st && st.hist_aviso > 0) h += '<div class="hist-nota">A cura N° ' + st.hist_aviso + ' ainda não foi baixada e sai da lista em ' + st.hist_faltam + (st.hist_faltam === 1 ? ' cura' : ' curas') + '. Abra e baixe a planilha.</div>';
     for (const c of histCuras) {
@@ -873,7 +930,7 @@
       h += '<button class="hist-item" data-n="' + c.n + '"><span>N° ' + c.n + ' · ' + esc(c.nome) + '</span><em class="' + e[0] + '">' + e[1] + '</em><small>' +
            dataBR(c.ini) + (c.est === 1 ? '' : ' até ' + dataBR(c.fim)) + '</small><em>' + (c.salva ? 'BAIXADA' : '') + '</em></button>';
     }
-    if (st && st.serie) h += '<p class="hist-msg" style="padding:8px">' + esc(st.serie) + ' · programa ' + esc(st.fw) + '</p>';
+    h += histRodape();
     corpo(h);
     for (const b of $('hist-corpo').querySelectorAll('.hist-item')) b.onclick = () => { history.pushState({ hist: 2 }, ''); histAbre(+b.dataset.n); };
   }
@@ -1486,7 +1543,7 @@
   habilitar();
   if (noIcone) guarda.poe('instalado', '1');
   if (guiaPrecisa()) { guarda.le('instalado') ? guiaJaTem() : guiaInicio(); }
-  else if (NUM) { conectar(); avisosSonoVe(); }
+  else if (NUM) { conectar(); avisosSonoVe(); trocaVe(); }
 </script>
 </body>
 </html>
